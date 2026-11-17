@@ -37,6 +37,22 @@ def _median_index(a: np.ndarray, b: np.ndarray) -> float | None:
     return round(float(np.median((a[ok] - b[ok]) / den[ok])), 4)
 
 
+def pixel_indices(bands: dict[str, float]) -> dict[str, float | None]:
+    """NDVI, MNDWI and NDBI at one pixel, by the same arithmetic as the class medians.
+
+    ``bands`` maps B03, B04, B08 and B11 to harmonised DN. A denominator that is not
+    positive gives None, as in ``_median_index``; the median of a single pixel is that
+    pixel's own value, so this equals what the table would hold for a one-pixel class.
+    """
+    out: dict[str, float | None] = {}
+    for name, (num, sub) in INDICES.items():
+        a = np.float32(bands[num])
+        b = np.float32(bands[sub])
+        den = a + b
+        out[name] = round(float((a - b) / den), 4) if den > 0 else None
+    return out
+
+
 def class_index_medians(
     dn: np.ndarray,
     valid: np.ndarray,

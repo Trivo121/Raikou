@@ -38,6 +38,7 @@ export const apiPaths = {
   opticalRuns: '/api/v1/optical/runs',
   opticalRun: (sceneId) => `/api/v1/optical/runs/${encodeURIComponent(sceneId)}`,
   opticalSimilar: (sceneId) => `/api/v1/optical/runs/${encodeURIComponent(sceneId)}/similar`,
+  opticalProbe: (sceneId) => `/api/v1/optical/runs/${encodeURIComponent(sceneId)}/probe`,
   patch: (patchId) => `/api/v1/patches/${encodeURIComponent(patchId)}`,
   evidenceSearch: '/api/v1/search',
   projectConversations: (projectId, sceneId) => {
@@ -406,6 +407,10 @@ export function createApiClient(getAccessToken) {
       },
       similar(sceneId, input, { signal } = {}) {
         return request(apiPaths.opticalSimilar(sceneId), { method: 'POST', body: JSON.stringify(input), signal });
+      },
+      // What the run's stored rasters say at one clicked spot (class, score, WorldCover, per-date indices).
+      probe(sceneId, input, { signal } = {}) {
+        return request(apiPaths.opticalProbe(sceneId), { method: 'POST', body: JSON.stringify(input), signal });
       },
     },
     jobs: {

@@ -224,6 +224,67 @@ class OpticalSimilarResponse(BaseModel):
     notes: list[str] = Field(default_factory=list)
 
 
+class OpticalProbeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    lon: float = Field(ge=-180.0, le=180.0)
+    lat: float = Field(ge=-90.0, le=90.0)
+
+
+class OpticalProbePixelRead(BaseModel):
+    # The 10 m pixel holding the click; lon/lat is its centre, so a marker can snap to it.
+    row: int
+    col: int
+    lon: float
+    lat: float
+
+
+class OpticalProbeClassRead(BaseModel):
+    class_id: int
+    class_name: str
+
+
+class OpticalProbeProbabilityRead(OpticalProbeClassRead):
+    pct: int
+
+
+class OpticalProbeWorldCoverRead(OpticalProbeClassRead):
+    # None when the map has no class here to compare with.
+    agrees: bool | None = None
+
+
+class OpticalProbeObservationRead(BaseModel):
+    date: str
+    used_by_model: bool
+    # False when this date's source imagery is no longer stored.
+    stored: bool = True
+    # The pipeline's rule: Sentinel-2 SCL not in the invalid set, and band B02 above zero.
+    clear: bool | None = None
+    scl_value: int | None = None
+    # Why a pixel is not clear; None for clear pixels (the scene classification is a mask here, not a second classifier).
+    scl_label: str | None = None
+    ndvi: float | None = None
+    mndwi: float | None = None
+    ndbi: float | None = None
+
+
+class OpticalProbeResponse(BaseModel):
+    pixel: OpticalProbePixelRead
+    map_class: OpticalProbeClassRead | None = None
+    # The model's own top class before the sieve, and whether the sieve changed this pixel's class.
+    model_top_class: OpticalProbeClassRead | None = None
+    sieved: bool | None = None
+    # Top-class calibrated score, 0-100: agreement with WorldCover-2021-derived labels, not accuracy.
+    score_pct: int | None = None
+    probabilities: list[OpticalProbeProbabilityRead] = Field(default_factory=list)
+    worldcover: OpticalProbeWorldCoverRead | None = None
+    observations: list[OpticalProbeObservationRead] = Field(default_factory=list)
+    caveats: list[str] = Field(default_factory=list)
+    # What was read to answer, in plain words.
+    sources: list[str] = Field(default_factory=list)
+    notes: list[str] = Field(default_factory=list)
+
+
 class OpticalRunDetail(OpticalRunRead):
     # logical name -> artifact id, for previews (POST /artifacts/{id}/preview)
     # and downloads (POST /artifacts/{id}/download).

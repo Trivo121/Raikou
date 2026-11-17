@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   CircleAlert,
   Clock3,
+  Crosshair,
   Download,
   Info,
   Layers,
@@ -480,6 +481,156 @@ function SpectralTable({ record }) {
   );
 }
 
+function fixed(value, digits = 2) {
+  return value === null || value === undefined || !Number.isFinite(Number(value)) ? '—' : Number(value).toFixed(digits);
+}
+
+// The record's km² agreement matrix: rows are WorldCover 2021, columns are this map.
+function AgreementMatrix({ record }) {
+  const reference = record?.reference;
+  const matrix = reference?.agreement_matrix_km2;
+  const names = reference?.class_order || (record?.lulc?.classes || []).map((c) => c.class_name);
+  if (!Array.isArray(matrix) || !matrix.length || !matrix.every(Array.isArray)) return null;
+  const total = matrix.flat().reduce((sum, value) => sum + (Number(value) || 0), 0);
+  if (!(total > 0)) return null;
+  const same = matrix.reduce((sum, row, i) => sum + (Number(row[i]) || 0), 0);
+  return (
+    <details className="group rounded-lg border border-white/[0.08] bg-black/15 px-3 py-2.5">
+      <summary className="cursor-pointer list-none text-xs font-semibold text-zinc-300">
+        Where this map and WorldCover 2021 differ{' '}
+        <span className="font-normal text-zinc-600">· they agree on {num((100 * same) / total, 1)}% of {num(total, 2)} km²</span>
+      </summary>
+      <div className="mt-2 overflow-x-auto">
+        <table className="w-full min-w-[34rem] text-left text-[11px]">
+          <thead className="text-[10px] uppercase tracking-wider text-zinc-500">
+            <tr>
+              <th className="py-1.5 pr-3">WorldCover 2021 ↓ · this map →</th>
+              {names.map((name) => <th key={name} className="py-1.5 pr-3 text-right">{name}</th>)}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-white/[0.05] text-zinc-300">
+            {matrix.map((row, i) => (
+              <tr key={names[i] || i}>
+                <td className="py-1.5 pr-3 font-medium text-zinc-100">{names[i] || `Class ${i + 1}`}</td>
+                {row.map((value, j) => (
+                  <td key={names[j] || j} className={`py-1.5 pr-3 text-right font-mono ${i === j ? 'font-semibold text-emerald-200' : ''}`}>{num(value, 2)}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <p className="mt-2 text-[10px] text-zinc-600">
+          Area in km². The diagonal is where the two maps agree. This is agreement, not accuracy, and it is not change detection: differences mix real change with errors in both maps.
+        </p>
+      </div>
+    </details>
+  );
+}
+
+function ProbeResult({ result, colorOf }) {
+  const { map_class: mapClass, probabilities = [], worldcover, observations = [], caveats = [], notes = [], sources = [], pixel } = result;
+  return (
+    <div className="space-y-3 text-xs text-zinc-300">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <p className="flex items-center gap-2 text-sm font-semibold text-white">
+          {mapClass ? (
+            <>
+              <span className="h-3 w-3 rounded-sm border border-black/40" style={{ background: colorOf(mapClass.class_name) }} />
+              {mapClass.class_name}
+            </>
+          ) : 'No map class here'}
+        </p>
+        {result.score_pct != null && <span className="font-mono text-[11px] text-zinc-400">score {result.score_pct}%</span>}
+      </div>
+      {probabilities.length > 0 && (
+        <div>
+          <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">Class probabilities before the sieve</p>
+          <ul className="mt-1.5 space-y-1">
+            {probabilities.map((p) => (
+              <li key={p.class_id} className="flex items-center gap-2 text-[11px]">
+                <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: colorOf(p.class_name) }} />
+                <span className="w-44 shrink-0 truncate text-zinc-400">{p.class_name}</span>
+                <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/[0.06]">
+                  <span className="block h-full rounded-full" style={{ width: `${p.pct}%`, background: colorOf(p.class_name) }} />
+                </span>
+                <span className="w-9 shrink-0 text-right font-mono text-zinc-300">{p.pct}%</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {worldcover && (
+        <p className="flex flex-wrap items-center gap-2 text-[11px] text-zinc-400">
+          WorldCover 2021 says
+          <span className="inline-flex items-center gap-1.5 text-zinc-200">
+            <span className="h-2.5 w-2.5 rounded-sm" style={{ background: colorOf(worldcover.class_name) }} /> {worldcover.class_name}
+          </span>
+          {worldcover.agrees === true && <span className="rounded-full border border-emerald-400/30 bg-emerald-400/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-200">agrees</span>}
+          {worldcover.agrees === false && <span className="rounded-full border border-amber-400/30 bg-amber-400/10 px-2 py-0.5 text-[10px] font-semibold text-amber-200">differs</span>}
+        </p>
+      )}
+      {observations.length > 0 && (
+        <div>
+          <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">Sentinel-2 on each date</p>
+          <ul className="mt-1.5 space-y-1">
+            {observations.map((o) => (
+              <li key={o.date} className="text-[11px] text-zinc-400">
+                <span className="font-mono text-zinc-300">{formatDay(o.date)}</span>
+                {o.used_by_model ? '' : ' (not used by the model)'}:{' '}
+                {!o.stored
+                  ? 'the imagery is no longer stored'
+                  : o.clear === false
+                    ? `no clear observation (${o.scl_label || 'no data'})`
+                    : o.clear
+                      ? <>NDVI <span className="font-mono text-zinc-200">{fixed(o.ndvi)}</span> · MNDWI <span className="font-mono text-zinc-200">{fixed(o.mndwi)}</span> · NDBI <span className="font-mono text-zinc-200">{fixed(o.ndbi)}</span></>
+                      : 'not read'}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {caveats.length > 0 && (
+        <ul className="list-disc space-y-1 pl-4 text-[10px] leading-4 text-zinc-500">
+          {caveats.map((text) => <li key={text}>{text}</li>)}
+        </ul>
+      )}
+      {notes.map((text) => <p key={text} className="text-[10px] leading-4 text-amber-200/80">{text}</p>)}
+      <p className="text-[10px] leading-4 text-zinc-600">
+        {pixel ? `10 m pixel (row ${pixel.row}, column ${pixel.col}) at lat ${fixed(pixel.lat, 5)}, lon ${fixed(pixel.lon, 5)}. ` : ''}
+        {sources.length > 0 ? `Read from: ${sources.join(' · ')}.` : ''}
+      </p>
+    </div>
+  );
+}
+
+function InspectPanel({ active, onToggle, point, pending, error, result, classes }) {
+  const colorOf = (name) => (classes || []).find((c) => c.name === name)?.color || '#71717a';
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={onToggle}
+          aria-pressed={active}
+          className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition ${active ? 'border-sky-400/50 bg-sky-400/10 text-sky-100' : 'border-white/[0.1] text-zinc-300 hover:bg-white/[0.05]'}`}
+        >
+          <Crosshair size={13} /> {active ? 'Click the map… (on)' : 'Inspect a spot'}
+        </button>
+        {pending && <span className="flex items-center gap-1.5 text-[11px] text-zinc-500"><LoaderCircle size={12} className="animate-spin" /> Reading the stored layers…</span>}
+      </div>
+      {active && (
+        <div aria-live="polite" className="rounded-lg border border-white/[0.08] bg-black/15 p-3">
+          {!point && !result && !pending && !error && (
+            <p className="text-[11px] text-zinc-500">Click anywhere on the map to see what this run’s stored layers say at that 10 m pixel.</p>
+          )}
+          {error && <Notice tone="error" icon={CircleAlert}>{error.message}</Notice>}
+          {result && !pending && <ProbeResult result={result} colorOf={colorOf} />}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function SimilarityPanel({ active, onToggle, result, library, onSearchLibrary, libraryPending, error, pending, onOpenRun, available, onReprocess, reprocessPending }) {
   if (!available) {
     return (
@@ -547,6 +698,8 @@ function RunView({ api, sceneId, providers, userId, onOpenRun }) {
   const queryClient = useQueryClient();
   const [activeLayer, setActiveLayer] = useState('lulc');
   const [similarMode, setSimilarMode] = useState(false);
+  const [inspectMode, setInspectMode] = useState(false);
+  const [inspectPoint, setInspectPoint] = useState(null);
   const [seed, setSeed] = useState(null);
   const [heatmap, setHeatmap] = useState(null);
   const [library, setLibrary] = useState(null);
@@ -599,6 +752,19 @@ function RunView({ api, sceneId, providers, userId, onOpenRun }) {
     mutationFn: (input) => api.optical.similar(sceneId, input),
     onSuccess: setLibrary,
   });
+  // Both click modes share the map, so only one is on at a time. A newer click
+  // replaces an older one's result, so a slow answer never overwrites a fresh one.
+  const inspect = useMutation({ mutationFn: (input) => api.optical.probe(sceneId, input) });
+  const toggleInspect = () => {
+    setInspectMode((on) => !on);
+    setSimilarMode(false);
+    setInspectPoint(null);
+    inspect.reset();
+  };
+  const toggleSimilar = () => {
+    setSimilarMode((on) => !on);
+    setInspectMode(false);
+  };
   const download = useMutation({
     mutationFn: (artifactId) => api.artifacts.download(artifactId),
     onSuccess: (grant) => { if (grant?.url) window.location.assign(grant.url); },
@@ -623,6 +789,12 @@ function RunView({ api, sceneId, providers, userId, onOpenRun }) {
 
   const classes = providers?.model?.classes || [];
   const focusBox = useMemo(() => boxOfCorners(run?.corners_lonlat), [run?.corners_lonlat]);
+  // Once answered, the marker snaps to the centre of the 10 m pixel that was read.
+  const inspectPixel = inspect.data?.pixel;
+  const inspectMarker = useMemo(
+    () => (inspectPixel ? { lng: inspectPixel.lon, lat: inspectPixel.lat } : inspectPoint),
+    [inspectPixel, inspectPoint],
+  );
 
   if (runQuery.isLoading) {
     return <Card><p className="flex items-center gap-2 text-xs text-zinc-500"><LoaderCircle size={14} className="animate-spin" /> Loading this run…</p></Card>;
@@ -691,20 +863,37 @@ function RunView({ api, sceneId, providers, userId, onOpenRun }) {
               overlays={overlays}
               activeOverlayId={activeLayer}
               onOverlayChange={setActiveLayer}
-              clickMode={similarMode}
-              onMapClick={(point) => { setSeed(point); similar.mutate({ lon: point.lng, lat: point.lat, scope: 'run' }); }}
-              marker={seed}
+              clickMode={similarMode || inspectMode}
+              onMapClick={(point) => {
+                if (inspectMode) {
+                  setInspectPoint(point);
+                  inspect.mutate({ lon: point.lng, lat: point.lat });
+                  return;
+                }
+                setSeed(point);
+                similar.mutate({ lon: point.lng, lat: point.lat, scope: 'run' });
+              }}
+              marker={inspectMode ? inspectMarker : seed}
               focusBox={focusBox}
               heightClass="h-[30rem]"
             />
             <div className="mt-3"><Legend layer={activeLayer} classes={classes} /></div>
             {overlaysQuery.isError && <div className="mt-3"><Notice tone="warn" icon={CircleAlert}>The map layers could not be loaded. The numbers below are unaffected.</Notice></div>}
             {download.error && <div className="mt-3"><Notice tone="error" icon={CircleAlert}>{download.error.message}</Notice></div>}
-            <div className="mt-4">
+            <div className="mt-4 space-y-3">
+              <InspectPanel
+                active={inspectMode}
+                onToggle={toggleInspect}
+                point={inspectPoint}
+                pending={inspect.isPending}
+                error={inspect.error}
+                result={inspect.data}
+                classes={classes}
+              />
               <SimilarityPanel
                 available={Boolean(record?.similarity?.available)}
                 active={similarMode}
-                onToggle={() => setSimilarMode((value) => !value)}
+                onToggle={toggleSimilar}
                 result={heatmap}
                 pending={similar.isPending}
                 error={similar.error || librarySearch.error}
@@ -723,6 +912,7 @@ function RunView({ api, sceneId, providers, userId, onOpenRun }) {
               <div className="space-y-4">
                 <ClassTable record={record} />
                 <TrustPanel record={record} />
+                <AgreementMatrix record={record} />
                 <SpectralTable record={record} />
               </div>
             ) : (
