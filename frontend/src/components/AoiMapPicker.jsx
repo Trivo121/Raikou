@@ -184,6 +184,24 @@ function markerFeature(marker) {
   };
 }
 
+// One outline being drawn or finished: a dot at every corner, a line through them
+// (closed once finished) and, once closed, a filled polygon.
+function shapeCollection(shape) {
+  const coords = (shape?.points || [])
+    .filter((p) => Number.isFinite(p?.lng) && Number.isFinite(p?.lat))
+    .map((p) => [p.lng, p.lat]);
+  if (!coords.length) return EMPTY;
+  const closed = Boolean(shape.closed) && coords.length >= 3;
+  const features = coords.map((c) => ({ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: c } }));
+  if (coords.length >= 2) {
+    features.push({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: closed ? [...coords, coords[0]] : coords } });
+  }
+  if (closed) {
+    features.push({ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[...coords, coords[0]]] } });
+  }
+  return { type: 'FeatureCollection', features };
+}
+
 // An overlay image is placed by its four corners, top-left first and clockwise,
 // which is exactly the order the optical API returns them in.
 function validCorners(corners) {
@@ -202,6 +220,8 @@ function validCorners(corners) {
  * - `clickMode` + `onMapClick`: a plain click reports its lng/lat instead of
  *   selecting a footprint (used for "find similar areas");
  * - `marker`: one highlighted point; `focusBox`: a box to frame when it changes;
+ * - `shape`: an outline being drawn ({ points: [{ lng, lat }], closed }), shown
+ *   with its corners and, once closed, filled;
  * - `helpText`: replaces the Sentinel-1 sizing note under the coordinates.
  *
  * No React wrapper library. `react-map-gl` would add a dependency and a
@@ -219,6 +239,7 @@ export default function AoiMapPicker({
   clickMode = false,
   onMapClick,
   marker = null,
+  shape = null,
   focusBox = null,
   helpText,
   heightClass = 'h-[22rem]',
@@ -355,6 +376,39 @@ export default function AoiMapPicker({
           'circle-stroke-width': 2,
           'circle-stroke-color': '#0b0b0e',
         },
+      });
+
+      // An outline drawn for area statistics: a fill once closed, a dark casing
+      // under a bright line (the AOI's reasoning: no single colour survives every
+      // background), and a dot at every corner. Above the AOI, below the marker.
+      map.addSource('shape', { type: 'geojson', data: EMPTY, tolerance: 0 });
+      map.addLayer({
+        id: 'shape-fill',
+        type: 'fill',
+        source: 'shape',
+        filter: ['==', ['geometry-type'], 'Polygon'],
+        paint: { 'fill-color': '#34d399', 'fill-opacity': 0.2 },
+      });
+      map.addLayer({
+        id: 'shape-casing',
+        type: 'line',
+        source: 'shape',
+        filter: ['==', ['geometry-type'], 'LineString'],
+        paint: { 'line-color': '#0b0b0e', 'line-width': 5, 'line-opacity': 0.75 },
+      });
+      map.addLayer({
+        id: 'shape-line',
+        type: 'line',
+        source: 'shape',
+        filter: ['==', ['geometry-type'], 'LineString'],
+        paint: { 'line-color': '#34d399', 'line-width': 2.5 },
+      });
+      map.addLayer({
+        id: 'shape-corners',
+        type: 'circle',
+        source: 'shape',
+        filter: ['==', ['geometry-type'], 'Point'],
+        paint: { 'circle-radius': 4.5, 'circle-color': '#ecfdf5', 'circle-stroke-width': 2, 'circle-stroke-color': '#0b0b0e' },
       });
 
       // One highlighted point (the "find similar" seed), above everything.
@@ -574,6 +628,12 @@ export default function AoiMapPicker({
     if (!ready || !map) return;
     map.getSource('marker')?.setData(markerFeature(marker));
   }, [ready, marker]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!ready || !map) return;
+    map.getSource('shape')?.setData(shapeCollection(shape));
+  }, [ready, shape]);
 
   useEffect(() => {
     const map = mapRef.current;

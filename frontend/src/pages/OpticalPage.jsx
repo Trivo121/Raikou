@@ -16,6 +16,7 @@ import {
   Play,
   Plus,
   RefreshCw,
+  Ruler,
   Satellite,
   ScanSearch,
   Search,
@@ -45,6 +46,8 @@ const LAYERS = [
   { key: 'model_view', label: 'Model view' },
 ];
 const LIVE_SIMILARITY = 'similarity_live';
+// The most corners an outline may have; the server accepts up to 500.
+const MAX_CORNERS = 200;
 const VIRIDIS = 'linear-gradient(to right, #440154, #3b528b, #21918c, #5ec962, #fde725)';
 const MAGMA = 'linear-gradient(to right, #000004, #51127c, #b73779, #fc8961, #fcfdbf)';
 
@@ -85,6 +88,7 @@ function formatDay(value) {
 }
 
 function num(value, digits = 1) {
+  if (value === null || value === undefined || value === '') return '—'; // Number(null) is 0, which would read as a measurement
   const n = Number(value);
   return Number.isFinite(n) ? n.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits }) : '—';
 }
@@ -386,7 +390,8 @@ function NewRunPanel({ api, providers, projectId, onStarted }) {
 
 /* ─── A run ────────────────────────────────────────────────────────────────── */
 
-function ClassTable({ record }) {
+// `fine` shows more decimals, for the small areas of a drawn outline.
+function ClassTable({ record, fine = false }) {
   const classes = [...(record?.lulc?.classes || [])].sort((a, b) => (b.share_pct || 0) - (a.share_pct || 0));
   if (!classes.length) return null;
   return (
@@ -408,10 +413,10 @@ function ClassTable({ record }) {
             <tr key={c.class_name}>
               <td className="py-2 pr-3 font-medium text-zinc-100">{c.class_name}</td>
               <td className="py-2 pr-3 text-right font-mono">{num(c.share_pct, 1)}%</td>
-              <td className="py-2 pr-3 text-right font-mono">{num(c.area_sqkm, 2)}</td>
-              <td className="py-2 pr-3 text-right font-mono">{num(c.area_hectares, 0)}</td>
+              <td className="py-2 pr-3 text-right font-mono">{num(c.area_sqkm, fine ? 4 : 2)}</td>
+              <td className="py-2 pr-3 text-right font-mono">{num(c.area_hectares, fine ? 2 : 0)}</td>
               <td className="py-2 pr-3 text-right font-mono">{c.mean_score_pct == null ? '—' : `${num(c.mean_score_pct, 0)}%`}</td>
-              <td className="py-2 pr-3 text-right font-mono">{num(c.worldcover_2021_area_sqkm, 2)}</td>
+              <td className="py-2 pr-3 text-right font-mono">{num(c.worldcover_2021_area_sqkm, fine ? 4 : 2)}</td>
               <td className="py-2 text-right font-mono">{c.same_class_in_worldcover_2021_pct == null ? '—' : `${num(c.same_class_in_worldcover_2021_pct, 0)}%`}</td>
             </tr>
           ))}
@@ -449,7 +454,7 @@ function TrustPanel({ record }) {
   );
 }
 
-function SpectralTable({ record }) {
+function SpectralTable({ record, fine = false }) {
   const rows = (record?.spectral?.rows || []).filter((r) => (r.clear_pixels || 0) > 0);
   if (!rows.length) return null;
   return (
@@ -470,7 +475,7 @@ function SpectralTable({ record }) {
                 <td className="py-1.5 pr-3 text-right font-mono">{num(r.ndvi_median, 2)}</td>
                 <td className="py-1.5 pr-3 text-right font-mono">{num(r.mndwi_median, 2)}</td>
                 <td className="py-1.5 pr-3 text-right font-mono">{num(r.ndbi_median, 2)}</td>
-                <td className="py-1.5 text-right font-mono">{num(r.clear_area_sqkm, 2)}</td>
+                <td className="py-1.5 text-right font-mono">{num(r.clear_area_sqkm, fine ? 4 : 2)}</td>
               </tr>
             ))}
           </tbody>
@@ -486,7 +491,7 @@ function fixed(value, digits = 2) {
 }
 
 // The record's km² agreement matrix: rows are WorldCover 2021, columns are this map.
-function AgreementMatrix({ record }) {
+function AgreementMatrix({ record, fine = false }) {
   const reference = record?.reference;
   const matrix = reference?.agreement_matrix_km2;
   const names = reference?.class_order || (record?.lulc?.classes || []).map((c) => c.class_name);
@@ -498,7 +503,7 @@ function AgreementMatrix({ record }) {
     <details className="group rounded-lg border border-white/[0.08] bg-black/15 px-3 py-2.5">
       <summary className="cursor-pointer list-none text-xs font-semibold text-zinc-300">
         Where this map and WorldCover 2021 differ{' '}
-        <span className="font-normal text-zinc-600">· they agree on {num((100 * same) / total, 1)}% of {num(total, 2)} km²</span>
+        <span className="font-normal text-zinc-600">· they agree on {num((100 * same) / total, 1)}% of {num(total, fine ? 4 : 2)} km²</span>
       </summary>
       <div className="mt-2 overflow-x-auto">
         <table className="w-full min-w-[34rem] text-left text-[11px]">
@@ -513,7 +518,7 @@ function AgreementMatrix({ record }) {
               <tr key={names[i] || i}>
                 <td className="py-1.5 pr-3 font-medium text-zinc-100">{names[i] || `Class ${i + 1}`}</td>
                 {row.map((value, j) => (
-                  <td key={names[j] || j} className={`py-1.5 pr-3 text-right font-mono ${i === j ? 'font-semibold text-emerald-200' : ''}`}>{num(value, 2)}</td>
+                  <td key={names[j] || j} className={`py-1.5 pr-3 text-right font-mono ${i === j ? 'font-semibold text-emerald-200' : ''}`}>{num(value, fine ? 4 : 2)}</td>
                 ))}
               </tr>
             ))}
@@ -631,6 +636,182 @@ function InspectPanel({ active, onToggle, point, pending, error, result, classes
   );
 }
 
+/* ─── Area statistics and CSV ──────────────────────────────────────────────── */
+
+function csvCell(value) {
+  if (value === null || value === undefined) return '';
+  const text = String(value);
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+// Comment lines start with "#", as the release's own agreement and index tables do,
+// so the caveats travel with the numbers when the file leaves the page.
+function toCsv(comments, columns, rows) {
+  const lines = comments.map((line) => `# ${line}`);
+  lines.push(columns.map((c) => csvCell(c.header)).join(','));
+  rows.forEach((row) => lines.push(columns.map((c) => csvCell(c.value(row))).join(',')));
+  return `${lines.join('\r\n')}\r\n`;
+}
+
+function saveText(filename, text) {
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function fileSlug(text) {
+  return String(text || '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60) || 'optical_run';
+}
+
+const CLASS_CSV_COLUMNS = [
+  { header: 'class_id', value: (r) => r.class_id },
+  { header: 'class_name', value: (r) => r.class_name },
+  { header: 'pixels', value: (r) => r.pixels },
+  { header: 'area_sqkm', value: (r) => r.area_sqkm },
+  { header: 'area_hectares', value: (r) => r.area_hectares },
+  { header: 'share_of_mapped_pct', value: (r) => r.share_pct },
+  { header: 'mean_score_pct', value: (r) => r.mean_score_pct },
+  { header: 'worldcover_2021_area_sqkm', value: (r) => r.worldcover_2021_area_sqkm },
+  { header: 'same_class_in_worldcover_2021_pct', value: (r) => r.same_class_in_worldcover_2021_pct },
+];
+
+const SPECTRAL_CSV_COLUMNS = [
+  { header: 'date', value: (r) => r.date },
+  { header: 'used_by_model', value: (r) => r.used_by_model },
+  { header: 'class_id', value: (r) => r.class_id },
+  { header: 'class_name', value: (r) => r.class_name },
+  { header: 'clear_pixels', value: (r) => r.clear_pixels },
+  { header: 'clear_area_sqkm', value: (r) => r.clear_area_sqkm },
+  { header: 'ndvi_median', value: (r) => r.ndvi_median },
+  { header: 'mndwi_median', value: (r) => r.mndwi_median },
+  { header: 'ndbi_median', value: (r) => r.ndbi_median },
+];
+
+function zoneCsvComments(run, result, corners) {
+  const name = String(run?.name || 'optical run').replace(/[\r\n"]+/g, ' ');
+  const dates = (run?.dates || []).join(', ') || 'date unknown';
+  const a = result.area;
+  return [
+    `Raikou optical run "${name}" (${run?.scene_id}), image date(s): ${dates}.`,
+    `Outline of ${a.vertices} corners (lon lat): ${corners.map((c) => `${c.lng.toFixed(6)} ${c.lat.toFixed(6)}`).join('; ')}.`,
+    `${a.pixels} pixels of 10 m (${Number(a.area_sqkm).toFixed(4)} km2) lie inside the outline and inside the run; ${a.mapped_pixels} of them are mapped.`,
+    'Areas count 10 m map pixels (mapped area), not error-adjusted area estimates (Olofsson et al. 2014, Remote Sensing of Environment 148, 42-57).',
+    'Scores and agreement are with WorldCover-2021-derived labels on held-out Indian tiles, not field-verified accuracy.',
+  ];
+}
+
+function classesCsv(run, result, corners) {
+  return toCsv(zoneCsvComments(run, result, corners), CLASS_CSV_COLUMNS, result.classes);
+}
+
+function spectralCsv(run, result, corners) {
+  const rows = (result.spectral || []).filter((r) => (r.clear_pixels || 0) > 0);
+  const note = 'Medians over pixels clear on that date (Sentinel-2 SCL) and mapped to that class inside the outline. '
+    + 'NDVI=(B08-B04)/(B08+B04), MNDWI=(B03-B11)/(B03+B11), NDBI=(B11-B08)/(B11+B08), harmonised L2A. They describe the image on that date, not field measurements.';
+  return toCsv([...zoneCsvComments(run, result, corners), note], SPECTRAL_CSV_COLUMNS, rows);
+}
+
+function agreementCsv(run, result, corners) {
+  const { classes: names, matrix_km2: matrix } = result.agreement;
+  const sum = (values) => Number(values.reduce((total, v) => total + (Number(v) || 0), 0).toFixed(4));
+  const rows = matrix.map((values, i) => ({ name: names[i], values, total: sum(values) }));
+  rows.push({ name: 'total', values: names.map((_, j) => sum(matrix.map((row) => row[j]))), total: sum(matrix.flat()) });
+  const columns = [
+    { header: 'worldcover_2021_class', value: (r) => r.name },
+    ...names.map((name, j) => ({ header: name, value: (r) => r.values[j] })),
+    { header: 'total', value: (r) => r.total },
+  ];
+  const note = 'Rows = ESA WorldCover 2021 (remapped), columns = this map, unit = km2, over pixels where both maps have data. '
+    + 'AGREEMENT, not change detection: off-diagonal area mixes real change with errors in both maps.';
+  return toCsv([...zoneCsvComments(run, result, corners), note], columns, rows);
+}
+
+const SMALL_BUTTON = 'rounded-md border border-white/[0.1] px-2.5 py-1.5 text-[11px] font-semibold text-zinc-300 transition hover:bg-white/[0.05] disabled:cursor-not-allowed disabled:opacity-40';
+
+function ZoneResult({ result, run, corners }) {
+  // The same tables a whole run shows, filled with this outline's numbers.
+  const zoneRecord = useMemo(() => ({
+    lulc: { classes: result.classes },
+    spectral: { rows: result.spectral },
+    reference: result.agreement ? { agreement_matrix_km2: result.agreement.matrix_km2, class_order: result.agreement.classes } : null,
+  }), [result]);
+  const { area, caveats = [], notes = [], sources = [] } = result;
+  const slug = fileSlug(run?.name);
+  const hasSpectral = (result.spectral || []).some((r) => (r.clear_pixels || 0) > 0);
+  return (
+    <div className="space-y-3">
+      <p className="text-xs text-zinc-300">
+        <span className="font-semibold text-white">{num(area.area_sqkm, 4)} km²</span> of this run ({Number(area.pixels).toLocaleString()} pixels of 10 m),{' '}
+        {num(100 * (area.mapped_fraction ?? 0), 0)}% of it mapped.
+      </p>
+      <ClassTable record={zoneRecord} fine />
+      <AgreementMatrix record={zoneRecord} fine />
+      <SpectralTable record={zoneRecord} fine />
+      {caveats.length > 0 && (
+        <ul className="list-disc space-y-1 pl-4 text-[10px] leading-4 text-zinc-500">
+          {caveats.map((text) => <li key={text}>{text}</li>)}
+        </ul>
+      )}
+      {notes.map((text) => <p key={text} className="text-[10px] leading-4 text-amber-200/80">{text}</p>)}
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-[11px] text-zinc-500">Download CSV:</span>
+        <button type="button" className={SMALL_BUTTON} onClick={() => saveText(`${slug}_area_classes.csv`, classesCsv(run, result, corners))}>Class table</button>
+        <button type="button" className={SMALL_BUTTON} disabled={!result.agreement} onClick={() => saveText(`${slug}_area_agreement.csv`, agreementCsv(run, result, corners))}>Agreement matrix</button>
+        <button type="button" className={SMALL_BUTTON} disabled={!hasSpectral} onClick={() => saveText(`${slug}_area_spectral.csv`, spectralCsv(run, result, corners))}>Spectral indices</button>
+      </div>
+      <p className="text-[10px] leading-4 text-zinc-600">
+        {sources.length > 0 ? `Read from: ${sources.join(' · ')}. ` : ''}
+        Mapped area, not an error-adjusted estimate: Olofsson, P., Foody, G. M., Herold, M., Stehman, S. V., Woodcock, C. E., &amp; Wulder, M. A. (2014).
+        Good practices for estimating area and assessing accuracy of land change. Remote Sensing of Environment, 148, 42–57. https://doi.org/10.1016/j.rse.2014.02.015
+      </p>
+    </div>
+  );
+}
+
+function ZonePanel({ active, onToggle, corners, closed, onUndo, onFinish, onClear, pending, error, result, run }) {
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={onToggle}
+          aria-pressed={active}
+          className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition ${active ? 'border-emerald-400/50 bg-emerald-400/10 text-emerald-100' : 'border-white/[0.1] text-zinc-300 hover:bg-white/[0.05]'}`}
+        >
+          <Ruler size={13} /> {active ? 'Click corners… (on)' : 'Measure an area'}
+        </button>
+        {pending && <span className="flex items-center gap-1.5 text-[11px] text-zinc-500"><LoaderCircle size={12} className="animate-spin" /> Measuring…</span>}
+      </div>
+      {active && (
+        <div aria-live="polite" className="space-y-3 rounded-lg border border-white/[0.08] bg-black/15 p-3">
+          {!closed ? (
+            <>
+              <p className="text-[11px] leading-5 text-zinc-500">
+                Click the map to place the corners of an outline, then press Finish area. It needs at least three corners, and only the part inside this run is measured.
+                {corners.length > 0 ? ` ${corners.length} corner${corners.length === 1 ? '' : 's'} so far.` : ''}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" className={SMALL_BUTTON} onClick={onFinish} disabled={corners.length < 3}>Finish area</button>
+                <button type="button" className={SMALL_BUTTON} onClick={onUndo} disabled={corners.length === 0}>Undo corner</button>
+                <button type="button" className={SMALL_BUTTON} onClick={onClear} disabled={corners.length === 0}>Clear</button>
+              </div>
+            </>
+          ) : (
+            !pending && <button type="button" className={SMALL_BUTTON} onClick={onClear}>Draw another area</button>
+          )}
+          {error && <Notice tone="error" icon={CircleAlert}>{error.message}</Notice>}
+          {result && !pending && <ZoneResult result={result} run={run} corners={corners} />}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function SimilarityPanel({ active, onToggle, result, library, onSearchLibrary, libraryPending, error, pending, onOpenRun, available, onReprocess, reprocessPending }) {
   if (!available) {
     return (
@@ -697,9 +878,14 @@ function SimilarityPanel({ active, onToggle, result, library, onSearchLibrary, l
 function RunView({ api, sceneId, providers, userId, onOpenRun }) {
   const queryClient = useQueryClient();
   const [activeLayer, setActiveLayer] = useState('lulc');
-  const [similarMode, setSimilarMode] = useState(false);
-  const [inspectMode, setInspectMode] = useState(false);
+  // Inspecting, measuring and finding similar areas all use the map click, so one is on at a time.
+  const [mode, setMode] = useState(null); // 'inspect' | 'zone' | 'similar' | null
+  const similarMode = mode === 'similar';
+  const inspectMode = mode === 'inspect';
+  const zoneMode = mode === 'zone';
   const [inspectPoint, setInspectPoint] = useState(null);
+  const [corners, setCorners] = useState([]); // the outline being drawn, as { lng, lat }
+  const [outlineClosed, setOutlineClosed] = useState(false);
   const [seed, setSeed] = useState(null);
   const [heatmap, setHeatmap] = useState(null);
   const [library, setLibrary] = useState(null);
@@ -752,18 +938,36 @@ function RunView({ api, sceneId, providers, userId, onOpenRun }) {
     mutationFn: (input) => api.optical.similar(sceneId, input),
     onSuccess: setLibrary,
   });
-  // Both click modes share the map, so only one is on at a time. A newer click
-  // replaces an older one's result, so a slow answer never overwrites a fresh one.
+  // A newer click replaces an older one's result, so a slow answer never overwrites a fresh one.
   const inspect = useMutation({ mutationFn: (input) => api.optical.probe(sceneId, input) });
-  const toggleInspect = () => {
-    setInspectMode((on) => !on);
-    setSimilarMode(false);
+  const zonal = useMutation({ mutationFn: (input) => api.optical.zonal(sceneId, input) });
+  // Switching to another mode, or off, clears the inspect card and the outline; the similarity heatmap stays.
+  const toggleMode = (name) => {
+    setMode((current) => (current === name ? null : name));
     setInspectPoint(null);
     inspect.reset();
+    setCorners([]);
+    setOutlineClosed(false);
+    zonal.reset();
   };
-  const toggleSimilar = () => {
-    setSimilarMode((on) => !on);
-    setInspectMode(false);
+  const addCorner = (point) => {
+    if (outlineClosed) return;
+    setCorners((current) => {
+      const last = current[current.length - 1];
+      // A double-click is two clicks on one spot; the second is not a new corner.
+      if (last && Math.abs(last.lng - point.lng) < 1e-6 && Math.abs(last.lat - point.lat) < 1e-6) return current;
+      return current.length >= MAX_CORNERS ? current : [...current, point];
+    });
+  };
+  const finishOutline = () => {
+    if (corners.length < 3 || outlineClosed) return;
+    setOutlineClosed(true);
+    zonal.mutate({ polygon: corners.map((c) => [c.lng, c.lat]) });
+  };
+  const clearOutline = () => {
+    setCorners([]);
+    setOutlineClosed(false);
+    zonal.reset();
   };
   const download = useMutation({
     mutationFn: (artifactId) => api.artifacts.download(artifactId),
@@ -795,6 +999,7 @@ function RunView({ api, sceneId, providers, userId, onOpenRun }) {
     () => (inspectPixel ? { lng: inspectPixel.lon, lat: inspectPixel.lat } : inspectPoint),
     [inspectPixel, inspectPoint],
   );
+  const outline = useMemo(() => (zoneMode ? { points: corners, closed: outlineClosed } : null), [zoneMode, corners, outlineClosed]);
 
   if (runQuery.isLoading) {
     return <Card><p className="flex items-center gap-2 text-xs text-zinc-500"><LoaderCircle size={14} className="animate-spin" /> Loading this run…</p></Card>;
@@ -863,17 +1068,22 @@ function RunView({ api, sceneId, providers, userId, onOpenRun }) {
               overlays={overlays}
               activeOverlayId={activeLayer}
               onOverlayChange={setActiveLayer}
-              clickMode={similarMode || inspectMode}
+              clickMode={mode !== null}
               onMapClick={(point) => {
                 if (inspectMode) {
                   setInspectPoint(point);
                   inspect.mutate({ lon: point.lng, lat: point.lat });
                   return;
                 }
+                if (zoneMode) {
+                  addCorner(point);
+                  return;
+                }
                 setSeed(point);
                 similar.mutate({ lon: point.lng, lat: point.lat, scope: 'run' });
               }}
-              marker={inspectMode ? inspectMarker : seed}
+              marker={inspectMode ? inspectMarker : zoneMode ? null : seed}
+              shape={outline}
               focusBox={focusBox}
               heightClass="h-[30rem]"
             />
@@ -883,17 +1093,30 @@ function RunView({ api, sceneId, providers, userId, onOpenRun }) {
             <div className="mt-4 space-y-3">
               <InspectPanel
                 active={inspectMode}
-                onToggle={toggleInspect}
+                onToggle={() => toggleMode('inspect')}
                 point={inspectPoint}
                 pending={inspect.isPending}
                 error={inspect.error}
                 result={inspect.data}
                 classes={classes}
               />
+              <ZonePanel
+                active={zoneMode}
+                onToggle={() => toggleMode('zone')}
+                corners={corners}
+                closed={outlineClosed}
+                onUndo={() => setCorners((current) => current.slice(0, -1))}
+                onFinish={finishOutline}
+                onClear={clearOutline}
+                pending={zonal.isPending}
+                error={zonal.error}
+                result={zonal.data}
+                run={run}
+              />
               <SimilarityPanel
                 available={Boolean(record?.similarity?.available)}
                 active={similarMode}
-                onToggle={toggleSimilar}
+                onToggle={() => toggleMode('similar')}
                 result={heatmap}
                 pending={similar.isPending}
                 error={similar.error || librarySearch.error}

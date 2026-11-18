@@ -38,11 +38,14 @@ from app.schemas.optical import (
     OpticalSimilarRequest,
     OpticalSimilarResponse,
     OpticalSimilarScope,
+    OpticalZonalRequest,
+    OpticalZonalResponse,
 )
 from app.services.acquisitions import copernicus, sentinel2
 from app.services.database import get_supabase
 from app.services.optical import probe as probe_service
 from app.services.optical import similar as similar_service
+from app.services.optical import zonal as zonal_service
 from app.services.optical.artifacts import EMBEDDINGS_KEY, RECORD_KEY, WINDOWS_KEY, public_name
 from app.services.optical.embeddings import LABEL as SIMILAR_LABEL
 from app.services.optical.embeddings import MEANING as SIMILAR_MEANING
@@ -770,17 +773,20 @@ async def _read_record(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
     return record if isinstance(record, dict) else None
 
 
-@router.post("/runs/{scene_id}/probe", response_model=OpticalProbeResponse)
-async def probe_spot(
-    scene_id: UUID, payload: OpticalProbeRequest, current_user: CurrentUser = Depends(get_current_user)
-) -> OpticalProbeResponse:
-    """What this run's stored rasters say at one spot: class, score, WorldCover, and each date's indices."""
+async def _load_stored_run(
+    scene_id: UUID, current_user: CurrentUser
+) -> tuple[list[dict[str, Any]], dict[str, Any], OpticalGrid]:
+    """A ready optical run of the caller's, as endpoints that read its stored rasters need it.
+
+    Returns the run's available artifact rows, its scene record and its grid, or raises the
+    HTTP error that says why they cannot be had.
+    """
     scene = await resolve_owned_scene(scene_id, current_user)
     meta = scene.get("metadata") if isinstance(scene.get("metadata"), dict) else {}
     if meta.get("pipeline") != PIPELINE:
         raise HTTPException(status_code=404, detail="Optical run not found")
     if str(scene.get("status") or "") != "ready":
-        raise HTTPException(status_code=409, detail="This run is still processing; you can inspect it once it is ready.")
+        raise HTTPException(status_code=409, detail="This run is still processing; try again once it is ready.")
     rows = _rows(
         await _execute(
             lambda: get_supabase()
@@ -798,9 +804,19 @@ async def probe_spot(
         raise HTTPException(status_code=409, detail="This run's record is not readable yet. Try again shortly.")
     try:
         grid = OpticalGrid.from_dict((record.get("scene") or {}).get("grid") or {})
-        located = await run_in_threadpool(_locate, grid, payload.lon, payload.lat)
     except GridError:
         raise HTTPException(status_code=409, detail="This run's stored grid is unreadable; reprocess it.") from None
+    return rows, record, grid
+
+
+@router.post("/runs/{scene_id}/probe", response_model=OpticalProbeResponse)
+async def probe_spot(
+    scene_id: UUID, payload: OpticalProbeRequest, current_user: CurrentUser = Depends(get_current_user)
+) -> OpticalProbeResponse:
+    """What this run's stored rasters say at one spot: class, score, WorldCover, and each date's indices."""
+    rows, record, grid = await _load_stored_run(scene_id, current_user)
+    try:
+        located = await run_in_threadpool(_locate, grid, payload.lon, payload.lat)
     except Exception:
         logger.exception("Optical probe could not place the click scene_id=%s", scene_id)
         raise HTTPException(status_code=503, detail="Inspecting this spot is temporarily unavailable.") from None
@@ -819,3 +835,22 @@ async def probe_spot(
         logger.exception("Optical probe failed scene_id=%s", scene_id)
         raise HTTPException(status_code=503, detail="Inspecting this spot is temporarily unavailable.") from None
     return OpticalProbeResponse(**probe_service.compose_probe(record, row=row, col=col, centre_lonlat=centre, values=values))
+
+
+@router.post("/runs/{scene_id}/zonal", response_model=OpticalZonalResponse)
+async def zonal_stats(
+    scene_id: UUID, payload: OpticalZonalRequest, current_user: CurrentUser = Depends(get_current_user)
+) -> OpticalZonalResponse:
+    """Class statistics for an outline drawn inside this run: areas, scores, WorldCover agreement, index medians."""
+    rows, record, grid = await _load_stored_run(scene_id, current_user)
+    rasters = probe_service.find_rasters(rows)
+    try:
+        result = await run_in_threadpool(
+            lambda: zonal_service.measure(get_object_storage(), rasters, record, grid, payload.polygon)
+        )
+    except probe_service.ProbeError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.detail) from None
+    except Exception:
+        logger.exception("Optical zonal statistics failed scene_id=%s", scene_id)
+        raise HTTPException(status_code=503, detail="Measuring this area is temporarily unavailable.") from None
+    return OpticalZonalResponse(**result)

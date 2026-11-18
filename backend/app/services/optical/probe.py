@@ -147,7 +147,7 @@ def find_rasters(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
 # --------------------------------------------------------------------------- composing the answer
 
 
-def _class_names(record: dict[str, Any]) -> dict[int, str]:
+def class_names(record: dict[str, Any]) -> dict[int, str]:
     lulc = record.get("lulc") if isinstance(record.get("lulc"), dict) else {}
     names: dict[int, str] = {}
     for item in lulc.get("classes") or []:
@@ -173,7 +173,8 @@ def _probabilities(names: dict[int, str], raw: list[int] | None) -> list[dict[st
     return sorted(rows, key=lambda r: (-r["pct"], r["class_id"]))
 
 
-def _limitations(record: dict[str, Any], *needles: str) -> list[str]:
+def matching_limitations(record: dict[str, Any], *needles: str) -> list[str]:
+    """The record's own limitation sentences that contain any of the (lower-case) needles."""
     items = [str(x) for x in record.get("limitations") or [] if isinstance(x, str)]
     return [x for x in items if any(n in x.lower() for n in needles)]
 
@@ -191,7 +192,7 @@ def compose_probe(
     values: PixelValues,
 ) -> dict[str, Any]:
     """The probe response (as a dict) for one pixel. Pure: no I/O, no model."""
-    names = _class_names(record)
+    names = class_names(record)
     notes: list[str] = []
 
     map_class = _class(names, values.landcover)
@@ -237,7 +238,7 @@ def compose_probe(
     caveats: list[str] = []
 
     def add(*needles: str) -> None:
-        for text in _limitations(record, *needles):
+        for text in matching_limitations(record, *needles):
             if text not in caveats:
                 caveats.append(text)
 
@@ -292,12 +293,12 @@ def compose_probe(
 # --------------------------------------------------------------------------- reading the rasters
 
 
-def _read_window(storage: Any, info: dict[str, Any], window: Any, indexes: list[int] | None) -> Any:
+def read_window(storage: Any, info: dict[str, Any], window: Any, indexes: list[int] | None) -> Any:
     """Read ``indexes`` (all bands if None) of one stored GeoTIFF over a window, as (bands, h, w).
 
-    GDAL reads just the blocks it needs over a short-lived signed URL, so a click does not
-    download a whole raster. If that fails (an endpoint GDAL cannot reach, say) a small
-    raster is fetched whole instead; a large one is reported as unreadable.
+    GDAL reads just the blocks it needs over a short-lived signed URL, so a click or a drawn
+    area does not download a whole raster. If that fails (an endpoint GDAL cannot reach, say)
+    a small raster is fetched whole instead; a large one is reported as unreadable.
     """
     import rasterio
 
@@ -340,7 +341,7 @@ def read_pixel_values(
             values.unread[name] = "missing"
             return None
         try:
-            data = _read_window(storage, info, window, indexes)
+            data = read_window(storage, info, window, indexes)
         except Exception:
             logger.warning("Could not read %s at row %s col %s", name, row, col, exc_info=True)
             values.unread[name] = "unreadable"

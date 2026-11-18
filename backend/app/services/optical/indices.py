@@ -83,6 +83,39 @@ def class_index_medians(
     return rows
 
 
+def zone_index_rows(
+    bands: dict[str, np.ndarray],
+    valid: np.ndarray,
+    class_map: np.ndarray,
+    zone: np.ndarray,
+    class_names: list[str],
+    date: str,
+    used_by_model: bool,
+) -> list[dict[str, Any]]:
+    """One date's rows for the pixels of ``zone`` only, in the shape and arithmetic of ``class_index_medians``.
+
+    ``bands`` holds 2-D arrays for the bands the indices use, so a drawn area reads just
+    those bands rather than the whole 12-band stack. With ``zone`` all True this gives
+    exactly what the full table holds for that date.
+    """
+    rows: list[dict[str, Any]] = []
+    for class_id, class_name in enumerate(class_names, start=1):
+        mask = zone & valid & (class_map == class_id)
+        n = int(mask.sum())
+        row: dict[str, Any] = {
+            "date": date,
+            "used_by_model": bool(used_by_model),
+            "class_id": class_id,
+            "class_name": class_name,
+            "clear_pixels": n,
+            "clear_area_sqkm": round(n * PIXEL_KM2, 4),
+        }
+        for name, (num, sub) in INDICES.items():
+            row[f"{name}_median"] = _median_index(bands[num][mask], bands[sub][mask]) if n else None
+        rows.append(row)
+    return rows
+
+
 def write_csv(path: Path, rows: list[dict[str, Any]]) -> None:
     with path.open("w", newline="", encoding="utf-8") as handle:
         handle.write(

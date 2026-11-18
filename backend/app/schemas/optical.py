@@ -9,10 +9,11 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from enum import Enum
+import math
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.schemas.acquisitions import BoundingBoxModel
 
@@ -281,6 +282,80 @@ class OpticalProbeResponse(BaseModel):
     observations: list[OpticalProbeObservationRead] = Field(default_factory=list)
     caveats: list[str] = Field(default_factory=list)
     # What was read to answer, in plain words.
+    sources: list[str] = Field(default_factory=list)
+    notes: list[str] = Field(default_factory=list)
+
+
+ZONAL_MAX_VERTICES = 500
+
+
+class OpticalZonalRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # One outline as [lon, lat] corners; the closing corner is optional.
+    polygon: list[tuple[float, float]] = Field(min_length=3, max_length=ZONAL_MAX_VERTICES)
+
+    @field_validator("polygon")
+    @classmethod
+    def corners_are_on_earth(cls, value: list[tuple[float, float]]) -> list[tuple[float, float]]:
+        for lon, lat in value:
+            if not (math.isfinite(lon) and math.isfinite(lat) and -180.0 <= lon <= 180.0 and -90.0 <= lat <= 90.0):
+                raise ValueError("Every corner needs a longitude from -180 to 180 and a latitude from -90 to 90.")
+        return value
+
+
+class OpticalZonalAreaRead(BaseModel):
+    vertices: int
+    # The outline's own area, and the part of it inside the run counted in 10 m pixels.
+    drawn_area_sqkm: float
+    area_sqkm: float
+    pixels: int
+    mapped_pixels: int
+    mapped_fraction: float | None = None
+    inside_run_fraction: float
+
+
+# Field names follow the scene record's lulc.classes rows, so the page can show them
+# with the same table as a whole run.
+class OpticalZonalClassRead(BaseModel):
+    class_id: int
+    class_name: str
+    pixels: int
+    area_sqkm: float
+    area_hectares: float
+    share_pct: float
+    mean_score_pct: float | None = None
+    worldcover_2021_area_sqkm: float | None = None
+    same_class_in_worldcover_2021_pct: float | None = None
+
+
+class OpticalZonalAgreementRead(BaseModel):
+    classes: list[str]
+    # Rows are WorldCover 2021, columns are this map.
+    matrix_km2: list[list[float]]
+    compared_sqkm: float
+    overall_pct: float | None = None
+
+
+# Same fields as the record's spectral.rows.
+class OpticalZonalSpectralRead(BaseModel):
+    date: str
+    used_by_model: bool
+    class_id: int
+    class_name: str
+    clear_pixels: int
+    clear_area_sqkm: float
+    ndvi_median: float | None = None
+    mndwi_median: float | None = None
+    ndbi_median: float | None = None
+
+
+class OpticalZonalResponse(BaseModel):
+    area: OpticalZonalAreaRead
+    classes: list[OpticalZonalClassRead] = Field(default_factory=list)
+    agreement: OpticalZonalAgreementRead | None = None
+    spectral: list[OpticalZonalSpectralRead] = Field(default_factory=list)
+    caveats: list[str] = Field(default_factory=list)
     sources: list[str] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
 
