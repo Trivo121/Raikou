@@ -14,6 +14,7 @@ from app.services.processing import optical_chat as chat
 MIGRATIONS = Path(__file__).resolve().parents[2] / "supabase" / "migrations"
 SCENE_ID = "6079c678-e128-49be-91cf-d53b21ecbec8"
 RECORD_ARTIFACT = "0b0e0c4a-5d0c-4c55-9a1d-2b3c4d5e6f70"
+NEWEST_MODES_MIGRATION = "20261118000000_m9_optical_selection_chat_modes.sql"
 CLASS_NAMES = ["Built-up", "Agriculture", "Forest & natural vegetation", "Barren / wasteland", "Water bodies & wetlands"]
 SHARES = {"Built-up": 37.45, "Agriculture": 2.07, "Forest & natural vegetation": 54.77, "Barren / wasteland": 2.58, "Water bodies & wetlands": 3.13}
 
@@ -276,9 +277,10 @@ def _modes(migration: str) -> set[str]:
 
 
 def test_every_optical_mode_is_allowed_and_no_older_mode_is_lost():
-    newest = _modes("20261016002000_m9_optical_chat_message_modes.sql")
+    newest = _modes(NEWEST_MODES_MIGRATION)
 
     assert set(chat.MESSAGE_MODES) <= newest
+    assert _modes("20261016002000_m9_optical_chat_message_modes.sql") <= newest
     assert _modes("20260723000000_m5_scene_record_message_modes.sql") <= newest
     assert _modes("20260722002000_m5_grounded_chat_message_modes.sql") <= newest
 
@@ -288,4 +290,35 @@ def test_the_deploy_never_replays_a_narrower_mode_set():
     listed = re.findall(r'^\s*"(\d{14}_[a-z0-9_]+\.sql)",', script, re.MULTILINE)
 
     defining = [name for name in listed if "messages_mode_check" in (MIGRATIONS / name).read_text(encoding="utf-8")]
-    assert defining == ["20261016002000_m9_optical_chat_message_modes.sql"]
+    assert defining == [NEWEST_MODES_MIGRATION]
+
+
+# --------------------------------------------------------------------------
+# What the selection chat shares with the record answers
+# --------------------------------------------------------------------------
+
+
+def test_the_benchmark_sentence_is_the_records_own_and_absent_without_one():
+    sentence = chat.benchmark_sentence(_record())
+
+    assert sentence == (
+        "On held-out Indian tiles the model agrees with WorldCover-2021-derived labels on 85.9% of pixels "
+        "(single-date benchmark; mean IoU 0.64), not field-verified accuracy."
+    )
+    assert chat.benchmark_sentence({"lulc": {}}) is None
+
+
+def test_the_fallback_context_never_cuts_the_limitations_to_fit():
+    record = _record()
+    record["limitations"] = [f"Limitation number {i}: " + "word " * 60 for i in range(9)]
+    bare = {**record, "lulc": {**record["lulc"], "classes": []}}
+    floor = len(chat.optical_context_text(bare, limit=10**6))  # everything but the class lines
+
+    text = chat.optical_context_text(record, limit=floor + 50)
+
+    assert len(text) <= floor + 50
+    for item in record["limitations"]:
+        assert item in text
+    assert chat.FIXED_FACTS in text
+    assert "Forest & natural vegetation" not in text  # the class lines gave way instead
+    assert "Forest & natural vegetation: 54.8%" in chat.optical_context_text(record, limit=10**6)

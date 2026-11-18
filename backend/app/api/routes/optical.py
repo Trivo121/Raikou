@@ -746,19 +746,6 @@ async def similar(
 # --------------------------------------------------------------------------- inspect a spot
 
 
-def _locate(grid: OpticalGrid, lon: float, lat: float) -> tuple[int, int, list[float]] | None:
-    """The pixel holding a point and that pixel's centre in lon/lat; None outside the run's grid."""
-    try:
-        pixel = grid.pixel_of(lon, lat)
-    except (OverflowError, ValueError):
-        return None  # so far from the run's UTM zone that the point has no finite position on its grid
-    if pixel is None:
-        return None
-    row, col = pixel
-    west, south, east, north = grid.bboxes_lonlat([(row, row + 1, col, col + 1)])[0]
-    return row, col, [(west + east) / 2, (south + north) / 2]
-
-
 async def _read_record(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
     """The run's scene record from its artifact rows, or None if it is missing, too large or unreadable."""
     row = next((r for r in rows if r.get("logical_key") == RECORD_KEY), None)
@@ -816,25 +803,15 @@ async def probe_spot(
     """What this run's stored rasters say at one spot: class, score, WorldCover, and each date's indices."""
     rows, record, grid = await _load_stored_run(scene_id, current_user)
     try:
-        located = await run_in_threadpool(_locate, grid, payload.lon, payload.lat)
-    except Exception:
-        logger.exception("Optical probe could not place the click scene_id=%s", scene_id)
-        raise HTTPException(status_code=503, detail="Inspecting this spot is temporarily unavailable.") from None
-    if located is None:
-        raise HTTPException(status_code=422, detail="That spot is outside this run's area.")
-    row, col, centre = located
-    n_dates = len((record.get("imagery") or {}).get("timesteps") or [])
-    rasters = probe_service.find_rasters(rows)
-    try:
-        values = await run_in_threadpool(
-            lambda: probe_service.read_pixel_values(get_object_storage(), rasters, row=row, col=col, n_dates=n_dates)
+        result = await run_in_threadpool(
+            lambda: probe_service.probe_point(get_object_storage(), rows, record, grid, payload.lon, payload.lat)
         )
     except probe_service.ProbeError as exc:
         raise HTTPException(status_code=exc.status, detail=exc.detail) from None
     except Exception:
         logger.exception("Optical probe failed scene_id=%s", scene_id)
         raise HTTPException(status_code=503, detail="Inspecting this spot is temporarily unavailable.") from None
-    return OpticalProbeResponse(**probe_service.compose_probe(record, row=row, col=col, centre_lonlat=centre, values=values))
+    return OpticalProbeResponse(**result)
 
 
 @router.post("/runs/{scene_id}/zonal", response_model=OpticalZonalResponse)

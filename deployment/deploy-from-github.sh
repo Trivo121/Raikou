@@ -102,12 +102,14 @@ files = [
     "20260722000000_m3_enqueue_task_variable_fix.sql",
     "20260722001000_m3_processing_job_attempt_bound.sql",
     # The two m5 message-mode files (20260722002000_m5_grounded_chat_message_modes
-    # and 20260723000000_m5_scene_record_message_modes) are deliberately absent.
+    # and 20260723000000_m5_scene_record_message_modes) and M9 part 3
+    # (20261016002000_m9_optical_chat_message_modes) are deliberately absent.
     # Each re-adds messages_mode_check with a narrower mode set than the newest
     # one, so once the app has written a message in a later mode (scene_record_*,
-    # then optical_*), replaying it fails with "violated by some row" and aborts
-    # the deploy with the API already stopped. 20261016002000 (M9 part 3, below)
-    # recreates the constraint with the full set, so nothing is lost by skipping them.
+    # optical_*, then optical_selection_*), replaying it fails with "violated by
+    # some row" and aborts the deploy with the API already stopped. 20261118000000
+    # (M9 part 4, below) recreates the constraint with the full set, so nothing is
+    # lost by skipping them.
     "20260722003000_m4_rebuild_ready_scene.sql",
     # M7 must stay in this order and in two files: PostgreSQL will not let the
     # 'fetch_source' enum value be used by a column default, function body, or
@@ -121,10 +123,11 @@ files = [
     # M9 part 1 adds the 'optical' execution class; part 2 must commit after it.
     "20261016000000_m9_optical_execution_class.sql",
     "20261016001000_m9_optical_acquisitions.sql",
-    # M9 part 3 is the one place messages_mode_check is defined: every mode the
-    # app has ever written, plus the optical chat modes. A new mode means a new
-    # migration that supersedes this one here, never a replay of an older set.
-    "20261016002000_m9_optical_chat_message_modes.sql",
+    # M9 part 4 is the one place messages_mode_check is defined: every mode the
+    # app has ever written, plus the optical chat and selection modes. A new mode
+    # means a new migration that supersedes this one here, never a replay of an
+    # older set.
+    "20261118000000_m9_optical_selection_chat_modes.sql",
 ]
 mig_dir = pathlib.Path(src) / "supabase" / "migrations"
 with psycopg.connect(dsn) as conn:

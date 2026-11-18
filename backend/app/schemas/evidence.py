@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal, Union
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.schemas.artifacts import SceneArtifactRead
+from app.schemas.optical import OpticalProbeRequest, OpticalZonalRequest
 from app.schemas.workspace import PatchBoundsRead
 
 
@@ -82,6 +83,9 @@ class EvidenceCitation(BaseModel):
         "lulc_map",
         "optical_overview",
         "similarity_map",
+        # An optical run's stored rasters read at the spot or area the user selected
+        # (provenance.kind is "probe" or "zonal"). A measurement, not detector evidence.
+        "raster_query",
     ]
     source_id: UUID | str
     scene_id: UUID
@@ -159,6 +163,21 @@ class ConversationMessagePage(BaseModel):
     items: list[ConversationMessageRead] = Field(default_factory=list)
 
 
+class ChatSelectionPoint(OpticalProbeRequest):
+    """A spot marked with "Inspect a spot": the same checks as that tool's own request."""
+
+    kind: Literal["point"]
+
+
+class ChatSelectionArea(OpticalZonalRequest):
+    """An outline finished with "Measure an area": the same checks as that tool's own request."""
+
+    kind: Literal["area"]
+
+
+ChatSelection = Annotated[Union[ChatSelectionPoint, ChatSelectionArea], Field(discriminator="kind")]
+
+
 class ChatStreamRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -166,6 +185,8 @@ class ChatStreamRequest(BaseModel):
     scene_id: UUID | None = None
     limit: int = Field(default=6, ge=1, le=12)
     filters: EvidenceMetadataFilters = Field(default_factory=EvidenceMetadataFilters)
+    # What the user has selected on an optical map. Only the optical chat reads it.
+    selection: ChatSelection | None = None
 
     @field_validator("query")
     @classmethod

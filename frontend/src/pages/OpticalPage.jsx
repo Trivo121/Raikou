@@ -12,6 +12,7 @@ import {
   Info,
   Layers,
   LoaderCircle,
+  MessageSquare,
   MousePointerClick,
   Play,
   Plus,
@@ -26,6 +27,7 @@ import {
 import { useApi, useAuth } from '../auth/AuthProvider';
 import AoiMapPicker from '../components/AoiMapPicker';
 import GroundedChatPanel from '../components/GroundedChatPanel';
+import { ASK_ID, SUGGESTIONS, areaSelection, pointSelection } from '../components/opticalChat';
 import { createClientRequestId } from '../utils/helpers';
 import { isOpticalProject } from '../utils/projects';
 
@@ -61,10 +63,10 @@ const DISABLED_REASONS = {
 const CHAT_COPY = {
   eyebrow: 'Ask this map',
   title: 'Questions about this land-cover run',
-  description: 'Answers are composed from this run’s record: class areas, agreement with WorldCover 2021, imagery and limitations. Questions about objects, ownership or security are declined.',
-  placeholder: 'Ask how much forest there is, how it compares with WorldCover 2021, or how far to trust it… (Enter to send)',
+  description: 'Answers are composed in code from this run’s record and, when you have a spot or an outline selected on the map, from what its stored layers say there. Questions about objects, ownership or security are declined.',
+  placeholder: 'Ask how much forest there is, how it compares with WorldCover 2021, or how far to trust it. Select a spot or outline on the map to ask about it. (Enter to send)',
   emptyTitle: 'Ask about this map',
-  emptyText: 'Every number in an answer comes from this run’s record, and it says so when the record cannot answer.',
+  emptyText: 'Every number in an answer comes from this run’s record or its stored layers, numbered to the source it was read from, and it says so when they cannot answer.',
 };
 
 /* ─── Helpers ──────────────────────────────────────────────────────────────── */
@@ -608,7 +610,9 @@ function ProbeResult({ result, colorOf }) {
   );
 }
 
-function InspectPanel({ active, onToggle, point, pending, error, result, classes }) {
+const ASK_BUTTON = 'inline-flex items-center gap-1.5 rounded-md border border-sky-400/30 bg-sky-400/10 px-2.5 py-1.5 text-[11px] font-semibold text-sky-100 transition hover:bg-sky-400/20';
+
+function InspectPanel({ active, onToggle, point, pending, error, result, classes, onAsk }) {
   const colorOf = (name) => (classes || []).find((c) => c.name === name)?.color || '#71717a';
   return (
     <div className="space-y-3">
@@ -630,6 +634,9 @@ function InspectPanel({ active, onToggle, point, pending, error, result, classes
           )}
           {error && <Notice tone="error" icon={CircleAlert}>{error.message}</Notice>}
           {result && !pending && <ProbeResult result={result} colorOf={colorOf} />}
+          {result && !pending && onAsk && (
+            <button type="button" onClick={onAsk} className={`mt-3 ${ASK_BUTTON}`}><MessageSquare size={12} /> Ask about this spot</button>
+          )}
         </div>
       )}
     </div>
@@ -773,7 +780,7 @@ function ZoneResult({ result, run, corners }) {
   );
 }
 
-function ZonePanel({ active, onToggle, corners, closed, onUndo, onFinish, onClear, pending, error, result, run }) {
+function ZonePanel({ active, onToggle, corners, closed, onUndo, onFinish, onClear, pending, error, result, run, onAsk }) {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -802,7 +809,12 @@ function ZonePanel({ active, onToggle, corners, closed, onUndo, onFinish, onClea
               </div>
             </>
           ) : (
-            !pending && <button type="button" className={SMALL_BUTTON} onClick={onClear}>Draw another area</button>
+            !pending && (
+              <div className="flex flex-wrap gap-2">
+                <button type="button" className={SMALL_BUTTON} onClick={onClear}>Draw another area</button>
+                {onAsk && <button type="button" onClick={onAsk} className={ASK_BUTTON}><MessageSquare size={12} /> Ask about this area</button>}
+              </div>
+            )
           )}
           {error && <Notice tone="error" icon={CircleAlert}>{error.message}</Notice>}
           {result && !pending && <ZoneResult result={result} run={run} corners={corners} />}
@@ -1000,6 +1012,23 @@ function RunView({ api, sceneId, providers, userId, onOpenRun }) {
     [inspectPixel, inspectPoint],
   );
   const outline = useMemo(() => (zoneMode ? { points: corners, closed: outlineClosed } : null), [zoneMode, corners, outlineClosed]);
+  // What the chat is asked about: the spot just inspected, or the outline just finished, if either is on the map.
+  const zoneSqkm = zonal.data?.area?.area_sqkm;
+  const chatSelection = useMemo(() => {
+    if (inspectMode) return pointSelection(inspectMarker);
+    if (zoneMode) return areaSelection(corners, outlineClosed, zoneSqkm);
+    return null;
+  }, [inspectMode, inspectMarker, zoneMode, corners, outlineClosed, zoneSqkm]);
+  const chatSuggestions = chatSelection ? SUGGESTIONS[chatSelection.kind] : SUGGESTIONS.run;
+  const clearChatSelection = () => {
+    if (chatSelection?.kind === 'area') {
+      clearOutline();
+    } else {
+      setInspectPoint(null);
+      inspect.reset();
+    }
+  };
+  const askAboutIt = () => document.getElementById(ASK_ID)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
   if (runQuery.isLoading) {
     return <Card><p className="flex items-center gap-2 text-xs text-zinc-500"><LoaderCircle size={14} className="animate-spin" /> Loading this run…</p></Card>;
@@ -1099,6 +1128,7 @@ function RunView({ api, sceneId, providers, userId, onOpenRun }) {
                 error={inspect.error}
                 result={inspect.data}
                 classes={classes}
+                onAsk={askAboutIt}
               />
               <ZonePanel
                 active={zoneMode}
@@ -1112,6 +1142,7 @@ function RunView({ api, sceneId, providers, userId, onOpenRun }) {
                 error={zonal.error}
                 result={zonal.data}
                 run={run}
+                onAsk={askAboutIt}
               />
               <SimilarityPanel
                 available={Boolean(record?.similarity?.available)}
@@ -1143,20 +1174,25 @@ function RunView({ api, sceneId, providers, userId, onOpenRun }) {
             )}
           </Card>
 
-          <GroundedChatPanel
-            api={api}
-            userId={userId}
-            projectId={run.project_id}
-            scenes={[]}
-            selectedSceneId={run.scene_id}
-            conversationSceneId={run.scene_id}
-            conversationId={conversationId}
-            onConversationChange={setConversationId}
-            onOpenPatch={() => undefined}
-            onOpenPreview={openPreview}
-            onOpenScene={onOpenRun}
-            copy={CHAT_COPY}
-          />
+          <div id={ASK_ID} className="scroll-mt-24">
+            <GroundedChatPanel
+              api={api}
+              userId={userId}
+              projectId={run.project_id}
+              scenes={[]}
+              selectedSceneId={run.scene_id}
+              conversationSceneId={run.scene_id}
+              conversationId={conversationId}
+              onConversationChange={setConversationId}
+              onOpenPatch={() => undefined}
+              onOpenPreview={openPreview}
+              onOpenScene={onOpenRun}
+              copy={CHAT_COPY}
+              selection={chatSelection}
+              onClearSelection={clearChatSelection}
+              suggestions={chatSuggestions}
+            />
+          </div>
         </>
       )}
     </div>

@@ -48,6 +48,9 @@ from app.services.cache.evidence import (
     set_json_cache,
 )
 from app.services.database import get_supabase
+from app.services.optical import probe as probe_service
+from app.services.optical import zonal as zonal_service
+from app.services.optical.grid import GridError, OpticalGrid
 from app.services.processing.chat_policy import (
     ChatIntent,
     classify_scene_query,
@@ -58,11 +61,15 @@ from app.services.processing.optical_chat import (
     FALLBACK_FOOTER,
     OPTICAL_RECORD_TYPE,
     OPTICAL_SYSTEM_PROMPT,
-    classify_optical_query,
     compose_optical_answer,
     message_mode,
     optical_citations,
     optical_context_text,
+)
+from app.services.processing.optical_selection_chat import (
+    compose_selection_answer,
+    compose_selection_failure,
+    route_question,
 )
 from app.services.processing.scene_geography import (
     footprint_payload,
@@ -1621,6 +1628,41 @@ def _is_optical_scene(scene: dict[str, Any]) -> bool:
     return isinstance(metadata, dict) and metadata.get("pipeline") == "optical"
 
 
+async def _read_selection(
+    selection: Any, *, scene_id: UUID, record: dict[str, Any], current_user: CurrentUser
+) -> dict[str, Any]:
+    """What an optical run's stored rasters say at the user's selection, from the page's own readers.
+
+    ``probe_point`` is what "Inspect a spot" shows and ``zonal.measure`` is what "Measure an area"
+    shows, so the chat can say nothing the page cannot. Raises ProbeError for a selection that
+    cannot be answered: outside the run, or a raster that is missing or unreadable.
+    """
+    rows = _rows(
+        await _execute(
+            lambda: get_supabase()
+            .table("scene_artifacts")
+            .select("id,logical_key,storage_key,size_bytes")
+            .eq("scene_id", str(scene_id))
+            .eq("owner_id", current_user.id)
+            .eq("status", "available")
+            .execute(),
+            "Artifact data is temporarily unavailable",
+        )
+    )
+    try:
+        grid = OpticalGrid.from_dict((record.get("scene") or {}).get("grid") or {})
+    except GridError:
+        raise probe_service.ProbeError(409, "This run's stored grid is unreadable; reprocess it.") from None
+    storage = get_object_storage()
+    if selection.kind == "point":
+        return await run_in_threadpool(
+            lambda: probe_service.probe_point(storage, rows, record, grid, selection.lon, selection.lat)
+        )
+    return await run_in_threadpool(
+        lambda: zonal_service.measure(storage, probe_service.find_rasters(rows), record, grid, selection.polygon)
+    )
+
+
 async def _stream_optical_chat(
     *,
     conversation_id: UUID,
@@ -1633,9 +1675,10 @@ async def _stream_optical_chat(
 
     The SAR path never sees an optical scene, and this one never runs patch
     retrieval: an optical run has no SAR patches, and its record already holds
-    every number a question about it can honestly be answered with. Only a
-    question no intent covers reaches the language model, with the record as
-    bounded context and no images.
+    every number a question about it can honestly be answered with. A question
+    about what the user selected on the map is answered from what the run's
+    stored rasters say there. Only a question no intent covers reaches the
+    language model, with the record as bounded context and no images.
     """
     scene_id = UUID(str(scene["id"]))
     evidence_rows = _rows(
@@ -1659,7 +1702,9 @@ async def _stream_optical_chat(
     record = records.get(str(scene_id))
     if not isinstance(record, dict) or record.get("record_type") != OPTICAL_RECORD_TYPE:
         record = None
-    intent = classify_optical_query(request.query)
+    selection = request.selection
+    route = route_question(request.query, selection.kind if selection is not None else None)
+    intent = route.intent
     citations = (
         [
             EvidenceCitation.model_validate(item).model_dump(mode="json")
@@ -1670,7 +1715,7 @@ async def _stream_optical_chat(
                 intent=intent,
             )
         ]
-        if record is not None
+        if record is not None and route.scope == "run"
         else []
     )
     user_message = await _insert_message(
@@ -1686,7 +1731,14 @@ async def _stream_optical_chat(
     if user_message is None:
         raise HTTPException(status_code=503, detail="Conversation message could not be saved")
 
-    async def persist(content: str, mode: str, status_value: str, *, error_detail: str | None = None) -> dict[str, Any] | None:
+    async def persist(
+        content: str,
+        mode: str,
+        status_value: str,
+        *,
+        error_detail: str | None = None,
+        cited: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any] | None:
         return await _insert_message(
             conversation_id=conversation_id,
             project_id=project_id,
@@ -1696,7 +1748,7 @@ async def _stream_optical_chat(
             content=content,
             mode=mode,
             status_value=status_value,
-            citations=citations,
+            citations=citations if cited is None else cited,
             error_detail=error_detail,
         )
 
@@ -1712,6 +1764,30 @@ async def _stream_optical_chat(
             assistant = await persist(text, "optical_insufficient", "complete")
             yield _ndjson("citations", citations)
             yield _ndjson("text", text)
+            yield _ndjson("done", {"status": "complete", "message_id": str(assistant["id"]) if assistant else None})
+            return
+
+        if route.scope == "selection" and selection is not None:
+            yield _ndjson("status", {"state": "optical_selection", "message": "Reading your selection from the stored rasters…"})
+            try:
+                facts = await _read_selection(selection, scene_id=scene_id, record=record, current_user=current_user)
+                reply = compose_selection_answer(
+                    route,
+                    record,
+                    facts,
+                    selection=selection.model_dump(mode="json"),
+                    scene_id=str(scene_id),
+                    record_artifact_id=_record_artifact_id(evidence_by_scene.get(str(scene_id))),
+                )
+            except probe_service.ProbeError as exc:
+                reply = compose_selection_failure(exc.status, exc.detail)
+            except Exception:
+                logger.warning("Optical selection could not be read scene_id=%s", scene_id, exc_info=True)
+                reply = compose_selection_failure(None, None)
+            reply_citations = [EvidenceCitation.model_validate(item).model_dump(mode="json") for item in reply.citations]
+            assistant = await persist(reply.text, reply.mode, "complete", cited=reply_citations)
+            yield _ndjson("citations", reply_citations)
+            yield _ndjson("text", reply.text)
             yield _ndjson("done", {"status": "complete", "message_id": str(assistant["id"]) if assistant else None})
             return
 

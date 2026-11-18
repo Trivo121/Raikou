@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Bot, FileImage, Layers, LoaderCircle, MessageSquare, Plus, Send, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, Bot, Crosshair, FileImage, Layers, LoaderCircle, MessageSquare, Plus, Ruler, Send, ShieldCheck, X } from 'lucide-react';
+import { hasMarkers, splitMarkers, streamBody } from './opticalChat';
 
 function readable(value, fallback = 'Not available') {
   if (!value) return fallback;
@@ -170,20 +171,35 @@ function CitationCards({ citations, onOpenPatch, onOpenPreview, onOpenScene }) {
   if (!Array.isArray(citations) || citations.length === 0) return null;
   const shown = citations.filter((citation) => citation?.source_type !== 'scattering_map');
   if (shown.length === 0) return null;
+  // An answer about a selection numbers its sources and its [n] markers point at them, so they start open.
+  const numbered = hasMarkers(shown);
   return (
-    <details className="group mt-3">
+    <details className="group mt-3" open={numbered || undefined}>
       <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 rounded-md border border-white/[0.08] bg-black/15 px-2.5 py-1.5 text-[11px] font-semibold text-zinc-400 transition hover:border-sky-400/35 hover:text-zinc-200">
         <ShieldCheck size={12} className="text-sky-300" />
         {shown.length} evidence {shown.length === 1 ? 'source' : 'sources'}
         <span className="font-normal text-zinc-600 group-open:hidden">· show</span>
         <span className="hidden font-normal text-zinc-600 group-open:inline">· hide</span>
       </summary>
-      <CitationGrid citations={shown} onOpenPatch={onOpenPatch} onOpenPreview={onOpenPreview} onOpenScene={onOpenScene} />
+      <CitationGrid citations={shown} numbered={numbered} onOpenPatch={onOpenPatch} onOpenPreview={onOpenPreview} onOpenScene={onOpenScene} />
     </details>
   );
 }
 
-function CitationGrid({ citations, onOpenPatch, onOpenPreview, onOpenScene }) {
+// The sources behind an answer about a selection: numbered as its markers are, named by what was read.
+function SourceCards({ citations }) {
+  return <div className="mt-2 grid gap-2 sm:grid-cols-2">{citations.slice(0, 8).map((citation, index) => {
+    const rasters = Array.isArray(citation.provenance?.rasters) ? citation.provenance.rasters : [];
+    return <div key={`${citation.source_type}-${citation.source_id}-${index}`} className="rounded-lg border border-white/[0.08] bg-black/15 p-2.5 text-[11px] leading-5 text-zinc-400">
+      <div className="flex items-center gap-1.5 font-semibold text-zinc-200"><span className="grid h-4 min-w-4 place-items-center rounded border border-sky-400/30 bg-sky-400/10 px-1 text-[10px] text-sky-200">{index + 1}</span>{citation.provenance?.label || readable(citation.source_type)}</div>
+      <p className="mt-1 line-clamp-3">{citation.why_provided}</p>
+      {rasters.length > 0 && <p className="mt-1 text-zinc-500">Read: {rasters.join(' · ')}</p>}
+    </div>;
+  })}</div>;
+}
+
+function CitationGrid({ citations, numbered = false, onOpenPatch, onOpenPreview, onOpenScene }) {
+  if (numbered) return <SourceCards citations={citations} />;
   return <div className="mt-2 grid gap-2 sm:grid-cols-2">{citations.slice(0, 8).map((citation, index) => {
     const canOpenPatch = citation.patch_id;
     const canOpenArtifact = citation.artifact_id;
@@ -194,6 +210,16 @@ function CitationGrid({ citations, onOpenPatch, onOpenPreview, onOpenScene }) {
         : (citation.scene_id ? () => onOpenScene(citation.scene_id) : undefined));
     return <button key={`${citation.source_type}-${citation.source_id}-${index}`} type="button" disabled={!onClick} onClick={onClick} className="rounded-lg border border-white/[0.08] bg-black/15 p-2.5 text-left text-[11px] leading-5 text-zinc-400 transition enabled:hover:border-sky-400/35 enabled:hover:bg-sky-400/[0.04] disabled:cursor-default"><div className="flex items-center gap-1.5 font-semibold capitalize text-zinc-200"><ShieldCheck size={12} className="text-sky-300" /> {readable(citation.source_type)}</div><p className="mt-1 line-clamp-2">{citation.why_provided || 'Authorized evidence source.'}</p>{citation.patch_id && <p className="mt-1 text-sky-300">Patch {String(citation.patch_id).slice(0, 8)}</p>}</button>;
   })}</div>;
+}
+
+// Text whose sentences end in markers such as [1]: each marker is drawn as a small numbered chip that
+// names the source it points at (the citations arrive in the same order the markers number them).
+function MarkedText({ text, citations }) {
+  return splitMarkers(text).map((part, index) => {
+    if (part.marker === undefined) return part.text;
+    const label = citations?.[part.marker - 1]?.provenance?.label;
+    return <sup key={index} title={label || undefined} className="mx-px rounded border border-sky-400/30 bg-sky-400/10 px-1 text-[10px] font-semibold text-sky-200">{part.marker}</sup>;
+  });
 }
 
 const SAR_COPY = {
@@ -209,9 +235,14 @@ const SAR_COPY = {
  * Scene- or project-scoped grounded chat. `copy` overrides the SAR wording for
  * another surface (the optical page), and `conversationSceneId` pins every new
  * conversation to one scene and lists only that scene's history.
+ *
+ * The optical page also passes `selection` ({ kind, label, payload }: the spot or outline the user
+ * selected on the map, sent with each question), `onClearSelection`, and `suggestions` (questions
+ * offered as chips). The SAR page passes none of them and is unchanged.
  */
-export default function GroundedChatPanel({ api, userId, projectId, scenes, selectedSceneId, conversationId, initialPrompt, onClearInitialPrompt, onConversationChange, onOpenPatch, onOpenPreview, onOpenScene, copy, conversationSceneId = null }) {
+export default function GroundedChatPanel({ api, userId, projectId, scenes, selectedSceneId, conversationId, initialPrompt, onClearInitialPrompt, onConversationChange, onOpenPatch, onOpenPreview, onOpenScene, copy, conversationSceneId = null, selection = null, onClearSelection, suggestions = [] }) {
   const text = { ...SAR_COPY, ...(copy || {}) };
+  const textareaRef = useRef(null);
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState('');
   const [scopeSceneId, setScopeSceneId] = useState(selectedSceneId || '');
@@ -271,14 +302,13 @@ export default function GroundedChatPanel({ api, userId, projectId, scenes, sele
         await queryClient.invalidateQueries({ queryKey: ['m5-conversations', userId, projectId] });
       }
       setDraft('');
-      await api.conversations.stream(activeId, {
+      await api.conversations.stream(activeId, streamBody({
         query,
         // A conversation's stored scope wins after the first turn. This keeps
         // every persisted message in the same authorized scene/project scope.
-        scene_id: activeConversation?.scene_id || null,
-        limit: 6,
-        filters: { ready_only: true },
-      }, {
+        sceneId: activeConversation?.scene_id || null,
+        selection: selection?.payload,
+      }), {
         signal: controller.signal,
         onEvent: (streamEvent) => {
           if (streamEvent.type === 'status') setStreamStatus(streamEvent.data?.message || readable(streamEvent.data?.state));
@@ -337,15 +367,40 @@ export default function GroundedChatPanel({ api, userId, projectId, scenes, sele
         {messagesQuery.isLoading && <div className="flex items-center gap-2 text-sm text-zinc-500"><LoaderCircle size={15} className="animate-spin" /> Loading saved history…</div>}
         {messagesQuery.isError && <div className="rounded-lg border border-red-500/25 bg-red-500/[0.08] p-3 text-xs text-red-100">Could not load this conversation: {messagesQuery.error.message}</div>}
         {!conversationId && !streamText && <EmptyAsk title={text.emptyTitle} detail={text.emptyText} />}
-        {(messagesQuery.data || []).map((message) => <article key={message.id} className={`max-w-3xl rounded-xl border p-4 ${message.role === 'user' ? 'ml-auto border-sky-400/20 bg-sky-400/[0.06]' : 'border-white/[0.08] bg-black/15'}`}><div className="flex items-center gap-2 text-xs font-semibold capitalize text-zinc-300"><Bot size={14} className={message.role === 'assistant' ? 'text-violet-300' : 'text-sky-300'} /> {message.role === 'assistant' ? 'Evidence-grounded response' : 'You'}</div><p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-zinc-200">{message.content}</p>{message.role === 'assistant' && <ScatteringMapFigure api={api} citations={message.citations} onOpenPreview={onOpenPreview} />}{message.role === 'assistant' && <OpticalMapFigure api={api} citations={message.citations} onOpenPreview={onOpenPreview} />}{message.role === 'assistant' && <CitationCards citations={message.citations} onOpenPatch={onOpenPatch} onOpenPreview={onOpenPreview} onOpenScene={onOpenScene} />}{message.status === 'failed' && <p className="mt-2 text-xs text-amber-200">Generation did not complete. The saved response may be partial.</p>}</article>)}
+        {(messagesQuery.data || []).map((message) => <article key={message.id} className={`max-w-3xl rounded-xl border p-4 ${message.role === 'user' ? 'ml-auto border-sky-400/20 bg-sky-400/[0.06]' : 'border-white/[0.08] bg-black/15'}`}><div className="flex items-center gap-2 text-xs font-semibold capitalize text-zinc-300"><Bot size={14} className={message.role === 'assistant' ? 'text-violet-300' : 'text-sky-300'} /> {message.role === 'assistant' ? 'Evidence-grounded response' : 'You'}</div><p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-zinc-200">{hasMarkers(message.citations) ? <MarkedText text={message.content} citations={message.citations} /> : message.content}</p>{message.role === 'assistant' && <ScatteringMapFigure api={api} citations={message.citations} onOpenPreview={onOpenPreview} />}{message.role === 'assistant' && <OpticalMapFigure api={api} citations={message.citations} onOpenPreview={onOpenPreview} />}{message.role === 'assistant' && <CitationCards citations={message.citations} onOpenPatch={onOpenPatch} onOpenPreview={onOpenPreview} onOpenScene={onOpenScene} />}{message.status === 'failed' && <p className="mt-2 text-xs text-amber-200">Generation did not complete. The saved response may be partial.</p>}</article>)}
         {streamStatus && <p className="text-xs text-sky-300">{streamStatus}</p>}
-        {(streamText || streamCitations.length > 0) && <article className="max-w-3xl rounded-xl border border-violet-400/20 bg-violet-400/[0.05] p-4"><div className="flex items-center gap-2 text-xs font-semibold text-violet-200"><Bot size={14} /> Generating grounded response</div>{streamText && <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-zinc-100">{streamText}</p>}<ScatteringMapFigure api={api} citations={streamCitations} onOpenPreview={onOpenPreview} /><OpticalMapFigure api={api} citations={streamCitations} onOpenPreview={onOpenPreview} /><CitationCards citations={streamCitations} onOpenPatch={onOpenPatch} onOpenPreview={onOpenPreview} onOpenScene={onOpenScene} /></article>}
+        {(streamText || streamCitations.length > 0) && <article className="max-w-3xl rounded-xl border border-violet-400/20 bg-violet-400/[0.05] p-4"><div className="flex items-center gap-2 text-xs font-semibold text-violet-200"><Bot size={14} /> Generating grounded response</div>{streamText && <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-zinc-100">{hasMarkers(streamCitations) ? <MarkedText text={streamText} citations={streamCitations} /> : streamText}</p>}<ScatteringMapFigure api={api} citations={streamCitations} onOpenPreview={onOpenPreview} /><OpticalMapFigure api={api} citations={streamCitations} onOpenPreview={onOpenPreview} /><CitationCards citations={streamCitations} onOpenPatch={onOpenPatch} onOpenPreview={onOpenPreview} onOpenScene={onOpenScene} /></article>}
         {error && <div className="rounded-lg border border-red-500/25 bg-red-500/[0.08] p-3 text-xs text-red-100"><div className="flex gap-2"><AlertTriangle size={15} className="shrink-0" />{error.message}</div></div>}
       </div>
       <form onSubmit={send} className="border-t border-white/[0.07] p-4">
         <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
           <div className="flex flex-col gap-1.5">
+            {selection && (
+              <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                <span
+                  title="Questions about this selection are answered from what the run's stored layers say there. Questions about the whole run still use the run's record."
+                  className="inline-flex items-center gap-1.5 rounded-md border border-sky-400/30 bg-sky-400/10 px-2 py-1 font-semibold text-sky-100"
+                >
+                  {selection.kind === 'area' ? <Ruler size={12} /> : <Crosshair size={12} />} Selected: {selection.label}
+                </span>
+                {onClearSelection && (
+                  <button type="button" onClick={onClearSelection} className="inline-flex items-center gap-1 rounded-md border border-white/[0.1] px-2 py-1 text-zinc-400 transition hover:bg-white/[0.05] hover:text-zinc-200">
+                    <X size={11} /> Ask about the whole map
+                  </button>
+                )}
+              </div>
+            )}
+            {suggestions.length > 0 && (
+              <div className="flex flex-wrap gap-1.5" aria-label="Suggested questions">
+                {suggestions.map((question) => (
+                  <button key={question} type="button" onClick={() => { setDraft(question); textareaRef.current?.focus(); }} className="rounded-full border border-white/[0.1] px-2.5 py-1 text-[11px] text-zinc-400 transition hover:border-sky-400/40 hover:text-zinc-100">
+                    {question}
+                  </button>
+                ))}
+              </div>
+            )}
             <textarea
+              ref={textareaRef}
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
               onKeyDown={handleKeyDown}

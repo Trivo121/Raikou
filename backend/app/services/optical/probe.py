@@ -75,6 +75,7 @@ SIEVE_NOTE = (
     "are merged into their neighbours."
 )
 INDEX_NOTE = "Index values describe the image on that date at this pixel; they are not field measurements."
+OUTSIDE_RUN = "That spot is outside this run's area."
 
 SIGNED_URL_SECONDS = 60
 # A raster whose windowed read fails is fetched whole only up to this size.
@@ -181,6 +182,19 @@ def matching_limitations(record: dict[str, Any], *needles: str) -> list[str]:
 
 def _day(step: dict[str, Any]) -> str:
     return str(step.get("sensing_start", ""))[:10]
+
+
+def locate(grid: Any, lon: float, lat: float) -> tuple[int, int, list[float]] | None:
+    """The pixel holding a point and that pixel's centre in lon/lat; None outside the run's grid."""
+    try:
+        pixel = grid.pixel_of(lon, lat)
+    except (OverflowError, ValueError):
+        return None  # so far from the run's UTM zone that the point has no finite position on its grid
+    if pixel is None:
+        return None
+    row, col = pixel
+    west, south, east, north = grid.bboxes_lonlat([(row, row + 1, col, col + 1)])[0]
+    return row, col, [(west + east) / 2, (south + north) / 2]
 
 
 def compose_probe(
@@ -381,3 +395,21 @@ def read_pixel_values(
         clear = scl not in SCL_INVALID and bands["B02"] > 0
         values.dates[i] = DateValues(scl=scl, clear=clear, indices=pixel_indices(bands) if clear else {})
     return values
+
+
+def probe_point(
+    storage: Any, rows: list[dict[str, Any]], record: dict[str, Any], grid: Any, lon: float, lat: float
+) -> dict[str, Any]:
+    """What a run's stored rasters say at a lon/lat, composed as the inspector shows it.
+
+    The inspector route and the chat both call this, so the chat can say nothing the page
+    cannot show. Raises ProbeError when the spot is outside the run or its class map cannot
+    be read.
+    """
+    located = locate(grid, lon, lat)
+    if located is None:
+        raise ProbeError(422, OUTSIDE_RUN)
+    row, col, centre = located
+    n_dates = len((record.get("imagery") or {}).get("timesteps") or [])
+    values = read_pixel_values(storage, find_rasters(rows), row=row, col=col, n_dates=n_dates)
+    return compose_probe(record, row=row, col=col, centre_lonlat=centre, values=values)

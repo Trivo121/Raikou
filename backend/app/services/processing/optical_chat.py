@@ -49,6 +49,13 @@ MESSAGE_MODES = (
     "optical_insufficient",
     "optical_grounded",
     "optical_grounded_failed",
+    # A model answer that failed the checks in verify_fallback_text, replaced by a fixed reply.
+    "optical_grounded_rejected",
+    # Questions about what the user selected on the map (optical_selection_chat): composed from
+    # what the run's stored rasters say there, or a plain account of why they could not be read.
+    "optical_selection_point",
+    "optical_selection_area",
+    "optical_selection_unavailable",
 )
 
 _SECURITY = (
@@ -238,6 +245,13 @@ def _evaluation_phrase(record: dict[str, Any]) -> str:
 def _sentence(text: str) -> str:
     """Capitalise the first letter only; str.capitalize() would lowercase "Indian" and "WorldCover"."""
     return text[:1].upper() + text[1:]
+
+
+def benchmark_sentence(record: dict[str, Any]) -> str | None:
+    """The run-wide benchmark in the record's words, or None when the record carries no benchmark."""
+    if _num(_evaluation(record).get("agreement_overall")) is None:
+        return None
+    return f"{_sentence(_evaluation_phrase(record))}, not field-verified accuracy."
 
 
 def _artifact_name(record: dict[str, Any], suffix: str) -> str | None:
@@ -574,25 +588,43 @@ FALLBACK_FOOTER = (
 )
 
 
+# Numbers the product copy states everywhere, so the fallback model may quote them.
+FIXED_FACTS = (
+    "Fixed facts you may quote: each pixel is 10 m; there are five classes; the WorldCover reference year is 2021; "
+    "regions under about 400 m² are merged into their neighbours."
+)
+
+
 def optical_context_text(record: dict[str, Any], limit: int = 4000) -> str:
-    """The record, compact and bounded, for the fallback model."""
+    """The record, compact and bounded, for the fallback model.
+
+    When the record is too long for ``limit`` the class lines give way first. The limitations
+    are the caveats a reader needs, so they are the last thing to be cut.
+    """
     scene = record.get("scene") if isinstance(record.get("scene"), dict) else {}
-    lines = [
+    head = [
         "OPTICAL RUN RECORD (the only source; do not add numbers):",
         f"Area: {scene.get('name') or 'unnamed'}, {_km2(scene.get('area_sqkm'))}, centre {scene.get('centroid_lonlat')}, "
         f"in the training domain (India): {scene.get('in_training_domain')}",
         f"Imagery: Sentinel-2 L2A; dates used: {', '.join(_dates_used(record)) or 'unknown'}",
-        "Classes (share of mapped area, area, mean score, same class in WorldCover 2021):",
+        FIXED_FACTS,
     ]
-    for c in _classes(record):
-        lines.append(
-            f"- {c.get('class_name')}: {_pct(c.get('share_pct'))}, {_km2(c.get('area_sqkm'))}, "
-            f"score {_pct(c.get('mean_score_pct'), 0)}, same in WorldCover 2021 {_pct(c.get('same_class_in_worldcover_2021_pct'), 0)}"
-        )
-    lines.append(f"Model: {_evaluation_phrase(record)}.")
-    lines.append("Limitations:")
-    lines += [f"- {item}" for item in _limitations(record)]
-    text = "\n".join(lines)
+    class_lines = [
+        f"- {c.get('class_name')}: {_pct(c.get('share_pct'))}, {_km2(c.get('area_sqkm'))}, "
+        f"score {_pct(c.get('mean_score_pct'), 0)}, same in WorldCover 2021 {_pct(c.get('same_class_in_worldcover_2021_pct'), 0)}"
+        for c in _classes(record)
+    ]
+    tail = [f"Model: {_evaluation_phrase(record)}.", "Limitations:", *[f"- {item}" for item in _limitations(record)]]
+
+    def build(kept: list[str]) -> str:
+        classes = ["Classes (share of mapped area, area, mean score, same class in WorldCover 2021):", *kept] if kept else []
+        return "\n".join([*head, *classes, *tail])
+
+    kept = list(class_lines)
+    text = build(kept)
+    while len(text) > limit and kept:
+        kept.pop()
+        text = build(kept)
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
