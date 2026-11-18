@@ -628,6 +628,65 @@ def optical_context_text(record: dict[str, Any], limit: int = 4000) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
+# --------------------------------------------------------------------------- checking the fallback model's text
+
+# What the person sees when a model's answer fails the checks below. Written here, never by a model.
+REJECTED_ANSWER = (
+    "I can't answer that reliably from this run's record, so I'd rather not guess. I can tell you how much of each class "
+    "there is, how the map compares with WorldCover 2021, how far to trust it, which images it used and how it was made. "
+    "If you click a spot or outline an area on the map, I can also say what the stored layers show there."
+)
+
+_NUMBER = re.compile(r"(?<![\w.])\d[\d,]*(?:\.\d+)?")
+_ACCURACY = re.compile(r"\baccura\w*")
+# Claims that something changed. The record's own sentences say differences mix real change with errors, so the
+# word alone is allowed; saying that land has changed, or that change was detected, is not.
+_CHANGE_CLAIM = re.compile(
+    r"\b(?:has|have|had|was|were|been|is|are) (?:changed|converted|deforested|urbani[sz]ed|lost|gained)\b"
+    r"|\bchange (?:was |is )?(?:detected|occurred|happened)\b|\b(?:grew|shrank|expanded|deforestation)\b"
+)
+_OBJECT = re.compile(r"\b(?:ships?|vessels?|boats?|vehicles?|aircraft|buildings?|houses?|trucks?|cars?|people)\b")
+_NEGATED = re.compile(r"\b(?:not|no|never|cannot|without|neither|nor)\b|n't")
+# The fallback model is a SAR-captioning adapter; it can answer as if this were a radar scene.
+_NOT_OPTICAL = re.compile(r"\b(?:sar|radar|backscatter|polari[sz]ation|sentinel-1|synthetic aperture)\b")
+
+
+def numbers_in(text: str) -> set[str]:
+    """The numbers written in a text, without thousands commas."""
+    return {match.group(0).replace(",", "") for match in _NUMBER.finditer(text)}
+
+
+def verify_fallback_text(text: str, *sources: str) -> list[str]:
+    """Why a language model's fallback answer must not be shown; an empty list means it may be.
+
+    Every number in it must appear in one of ``sources`` (the record given to the model, and the
+    question), it must not say accuracy or claim change, name objects the map cannot see, or
+    mention a use the licence bars, and it must not talk about radar. Anything else is a
+    judgement the checks cannot make, so the answer carries the footer that says a model wrote it.
+    """
+    body = text.strip()
+    if not body:
+        return ["it is empty"]
+    lowered = body.casefold()
+    reasons: list[str] = []
+    stray = sorted(numbers_in(body) - numbers_in(" ".join(sources)))
+    if stray:
+        reasons.append("it has numbers that are not in the record: " + ", ".join(stray[:6]))
+    if _ACCURACY.search(lowered.replace("not field-verified accuracy", "")):
+        reasons.append("it says accuracy")
+    if _CHANGE_CLAIM.search(lowered):
+        reasons.append("it claims change")
+    for sentence in re.split(r"(?<=[.!?])\s+|\n+", lowered):
+        if _OBJECT.search(sentence) and not _NEGATED.search(sentence):
+            reasons.append("it names objects the map cannot see")
+            break
+    if _matches(_SECURITY, lowered):
+        reasons.append("it mentions a use the licence bars")
+    if _NOT_OPTICAL.search(lowered):
+        reasons.append("it talks about radar")
+    return reasons
+
+
 # --------------------------------------------------------------------------- citations
 
 

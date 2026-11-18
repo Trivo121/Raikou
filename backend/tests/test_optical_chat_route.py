@@ -122,15 +122,48 @@ def test_an_object_count_is_refused_with_only_the_record_cited(io):
     assert [c["source_type"] for c in events[2]["data"]] == ["metadata"]
 
 
-def test_the_fallback_streams_from_the_record_and_says_so(io):
+def test_the_fallback_is_shown_whole_after_it_is_checked_and_says_so(io):
     events = _ask("Write me a poem about this place")
 
     texts = [e["data"] for e in events if e["type"] == "text"]
-    assert texts[:2] == ["Rivers ", "run here."]
-    assert texts[-1].startswith("\n\n(Written by the language model from this run's record.")
+    assert texts == ["Rivers run here." + evidence.FALLBACK_FOOTER]  # one piece, never token by token
+    assert _types(events)[-3:] == ["status", "text", "done"] and events[-3]["data"]["state"] == "checking"
     assert io.inserts[-1]["mode"] == "optical_grounded" and io.inserts[-1]["status_value"] == "complete"
+    assert io.inserts[-1]["content"] == texts[0]
     (call,) = io.llm_calls
     assert call["images"] == [] and "do not add numbers" in call["text"] and "Never invent numbers" in call["system"]
+
+
+def test_a_fallback_answer_that_quotes_the_record_passes(io):
+    io.llm_text = ["Forest covers ", "54.8% of the mapped area."]
+
+    events = _ask("Write me a poem about this place")
+
+    assert [e["data"] for e in events if e["type"] == "text"] == ["Forest covers 54.8% of the mapped area." + evidence.FALLBACK_FOOTER]
+    assert io.inserts[-1]["mode"] == "optical_grounded"
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        ["About 4817 hectares are water."],  # a number that is not in the record
+        ["The map is accurate."],
+        ["There is a small ship near the coast."],
+        ["The SAR backscatter shows open water."],
+        [],  # nothing at all
+    ],
+)
+def test_a_fallback_answer_that_leaves_the_record_is_replaced_by_the_fixed_reply(io, written):
+    io.llm_text = written
+
+    events = _ask("Write me a poem about this place")
+
+    texts = [e["data"] for e in events if e["type"] == "text"]
+    assert texts == [evidence.REJECTED_ANSWER]
+    assert io.inserts[-1]["mode"] == "optical_grounded_rejected" and io.inserts[-1]["status_value"] == "complete"
+    assert io.inserts[-1]["content"] == evidence.REJECTED_ANSWER
+    assert events[-1]["data"]["status"] == "complete" and "error" not in _types(events)
+    assert not any("4817" in str(e["data"]) or "ship" in str(e["data"]) for e in events if e["type"] == "text")
 
 
 def test_a_failed_fallback_is_saved_as_failed(io):

@@ -61,10 +61,12 @@ from app.services.processing.optical_chat import (
     FALLBACK_FOOTER,
     OPTICAL_RECORD_TYPE,
     OPTICAL_SYSTEM_PROMPT,
+    REJECTED_ANSWER,
     compose_optical_answer,
     message_mode,
     optical_citations,
     optical_context_text,
+    verify_fallback_text,
 )
 from app.services.processing.optical_selection_chat import (
     compose_selection_answer,
@@ -1810,20 +1812,27 @@ async def _stream_optical_chat(
             history = await _conversation_history(conversation_id, current_user)
             if history and history[-1].get("role") == "user" and history[-1].get("content") == request.query:
                 history.pop()
+            context = optical_context_text(record)
             stream = await _open_grounded_stream(
                 system=OPTICAL_SYSTEM_PROMPT,
                 history=history,
-                text_part={"type": "text", "text": f"Question: {request.query}\n\n{optical_context_text(record)}"},
+                text_part={"type": "text", "text": f"Question: {request.query}\n\n{context}"},
                 images=[],
             )
+            # Nothing the model writes is shown until it has been checked against the record it was given.
+            written = ""
             async for chunk in stream:
                 if chunk.choices and chunk.choices[0].delta.content:
-                    delta = chunk.choices[0].delta.content
-                    full_response += delta
-                    yield _ndjson("text", delta)
-            if full_response:
-                full_response += FALLBACK_FOOTER
-                yield _ndjson("text", FALLBACK_FOOTER)
+                    written += chunk.choices[0].delta.content
+            yield _ndjson("status", {"state": "checking", "message": "Checking the answer against this run's record…"})
+            problems = verify_fallback_text(written, context, request.query)
+            if problems:
+                logger.info("Optical fallback answer rejected scene_id=%s: %s", scene_id, "; ".join(problems))
+                assistant_mode = "optical_grounded_rejected"
+                full_response = REJECTED_ANSWER
+            else:
+                full_response = written.strip() + FALLBACK_FOOTER
+            yield _ndjson("text", full_response)
         except asyncio.CancelledError:
             assistant_status = "cancelled"
             raise
