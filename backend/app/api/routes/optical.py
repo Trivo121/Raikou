@@ -11,6 +11,7 @@ from __future__ import annotations
 from datetime import date, datetime, time, timezone
 import json
 import logging
+from time import perf_counter
 from typing import Any, Callable, NoReturn
 from uuid import UUID
 
@@ -38,6 +39,7 @@ from app.schemas.optical import (
     OpticalSimilarRequest,
     OpticalSimilarResponse,
     OpticalSimilarScope,
+    OpticalTrustResponse,
     OpticalZonalRequest,
     OpticalZonalResponse,
 )
@@ -45,6 +47,7 @@ from app.services.acquisitions import copernicus, sentinel2
 from app.services.database import get_supabase
 from app.services.optical import probe as probe_service
 from app.services.optical import similar as similar_service
+from app.services.optical import trust as trust_service
 from app.services.optical import zonal as zonal_service
 from app.services.optical.artifacts import EMBEDDINGS_KEY, RECORD_KEY, WINDOWS_KEY, public_name
 from app.services.optical.embeddings import LABEL as SIMILAR_LABEL
@@ -831,3 +834,21 @@ async def zonal_stats(
         logger.exception("Optical zonal statistics failed scene_id=%s", scene_id)
         raise HTTPException(status_code=503, detail="Measuring this area is temporarily unavailable.") from None
     return OpticalZonalResponse(**result)
+
+
+@router.get("/runs/{scene_id}/trust", response_model=OpticalTrustResponse)
+async def trust_layers(scene_id: UUID, current_user: CurrentUser = Depends(get_current_user)) -> OpticalTrustResponse:
+    """Where to doubt this run's map: weak spots and differences from WorldCover, drawn from its stored rasters."""
+    rows, record, grid = await _load_stored_run(scene_id, current_user)
+    rasters = probe_service.find_rasters(rows)
+    started = perf_counter()
+    try:
+        result = await run_in_threadpool(lambda: trust_service.measure(get_object_storage(), rasters, record, grid))
+    except probe_service.ProbeError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.detail) from None
+    except Exception:
+        logger.exception("Optical trust layers failed scene_id=%s", scene_id)
+        raise HTTPException(status_code=503, detail="Checking this map is temporarily unavailable.") from None
+    # Whole rasters are read here, so this is the number to look at before adding a cache.
+    logger.info("Optical trust layers scene_id=%s took %.1fs for %d x %d px", scene_id, perf_counter() - started, grid.width, grid.height)
+    return OpticalTrustResponse(**result)

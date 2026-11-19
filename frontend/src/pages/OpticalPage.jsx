@@ -48,6 +48,13 @@ const LAYERS = [
   { key: 'model_view', label: 'Model view' },
 ];
 const LIVE_SIMILARITY = 'similarity_live';
+// Layers drawn on demand from the run's stored rasters (GET /optical/runs/{id}/trust): where to doubt
+// the map. Their buttons are on the layer bar from the start; the first click fetches both.
+const TRUST_LAYERS = [
+  { id: 'trust_weak_spots', key: 'weak_spots', label: 'Weak spots' },
+  { id: 'trust_differs', key: 'differs', label: 'Differs from WorldCover' },
+];
+const isTrustLayer = (id) => TRUST_LAYERS.some((layer) => layer.id === id);
 // The most corners an outline may have; the server accepts up to 500.
 const MAX_CORNERS = 200;
 const VIRIDIS = 'linear-gradient(to right, #440154, #3b528b, #21918c, #5ec962, #fde725)';
@@ -169,7 +176,48 @@ function StatusChip({ status }) {
   );
 }
 
-function Legend({ layer, classes }) {
+// Mirrors the server's wording of an area, so the legend and the summary sentence agree.
+function areaLabel(km2) {
+  const value = Number(km2) || 0;
+  if (value >= 1) return `${value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} km²`;
+  if (value >= 0.01) return `${(value * 100).toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} ha`;
+  return `${Math.round(value * 1e6).toLocaleString()} m²`;
+}
+
+// The legend of a trust layer: what the colours count, in the server's own words, and what to keep in mind.
+function TrustLegend({ layer, query }) {
+  const key = TRUST_LAYERS.find((item) => item.id === layer)?.key;
+  const found = query?.data?.layers?.find((item) => item.id === key);
+  if (query?.isError) return <Notice tone="error" icon={CircleAlert}>{query.error.message}</Notice>;
+  if (!found) {
+    return (
+      <p className="flex items-center gap-2 text-[11px] text-zinc-500">
+        <LoaderCircle size={12} className="animate-spin" /> Drawing this layer from the run’s stored rasters…
+      </p>
+    );
+  }
+  if (found.unavailable) return <Notice tone="warn" icon={CircleAlert}>{found.unavailable}</Notice>;
+  return (
+    <div className="space-y-2">
+      <p className="text-xs leading-5 text-zinc-300">{found.summary}</p>
+      <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+        {found.legend.map((entry) => (
+          <span key={entry.label} className="inline-flex items-center gap-1.5 text-[11px] text-zinc-400">
+            <span className="h-3 w-3 rounded-sm border border-black/40" style={{ background: entry.color }} />
+            {entry.label}: {areaLabel(entry.area_sqkm)}{entry.share_pct != null ? ` (${num(entry.share_pct, 1)}%)` : ''}
+          </span>
+        ))}
+      </div>
+      <ul className="list-disc space-y-1 pl-4 text-[10px] leading-4 text-zinc-500">
+        {found.caveats.map((text) => <li key={text}>{text}</li>)}
+      </ul>
+      <p className="text-[10px] leading-4 text-zinc-600">{found.basis} Counted in 10 m map pixels (mapped area), not an error-adjusted estimate.</p>
+    </div>
+  );
+}
+
+function Legend({ layer, classes, trust }) {
+  if (isTrustLayer(layer)) return <TrustLegend layer={layer} query={trust} />;
   if (layer === 'lulc' || layer === 'worldcover2021') {
     return (
       <div className="flex flex-wrap gap-x-4 gap-y-1.5">
@@ -890,6 +938,13 @@ function SimilarityPanel({ active, onToggle, result, library, onSearchLibrary, l
 function RunView({ api, sceneId, providers, userId, onOpenRun }) {
   const queryClient = useQueryClient();
   const [activeLayer, setActiveLayer] = useState('lulc');
+  // The trust layers are computed on the server from the stored rasters, so they are asked for the
+  // first time one of them is chosen.
+  const [trustAsked, setTrustAsked] = useState(false);
+  const chooseLayer = (id) => {
+    if (isTrustLayer(id)) setTrustAsked(true);
+    setActiveLayer(id);
+  };
   // Inspecting, measuring and finding similar areas all use the map click, so one is on at a time.
   const [mode, setMode] = useState(null); // 'inspect' | 'zone' | 'similar' | null
   const similarMode = mode === 'similar';
@@ -933,10 +988,27 @@ function RunView({ api, sceneId, providers, userId, onOpenRun }) {
     },
   });
 
+  const trustQuery = useQuery({
+    queryKey: ['optical-trust', userId, sceneId, run?.job_id],
+    enabled: Boolean(ready && trustAsked),
+    queryFn: ({ signal }) => api.optical.trust(sceneId, { signal }),
+    // Drawn from stored rasters that do not change, and not cheap to compute.
+    staleTime: Infinity,
+    gcTime: 10 * 60_000,
+    refetchOnWindowFocus: false,
+    retry: 1,
+  });
+
   const overlays = useMemo(() => {
     const base = overlaysQuery.data || [];
-    return heatmap ? [...base, { id: LIVE_SIMILARITY, label: 'Looks similar', url: heatmap.image.data_url, corners: heatmap.image.corners_lonlat }] : base;
-  }, [overlaysQuery.data, heatmap]);
+    // A trust layer is listed before it is drawn; it has an image once the server has answered.
+    const trust = TRUST_LAYERS.map((layer, index) => {
+      const image = trustQuery.data?.layers?.find((item) => item.id === layer.key)?.image;
+      return { id: layer.id, label: layer.label, separated: index === 0, ...(image ? { url: image.data_url, corners: image.corners_lonlat } : {}) };
+    });
+    const similarity = heatmap ? [{ id: LIVE_SIMILARITY, label: 'Looks similar', url: heatmap.image.data_url, corners: heatmap.image.corners_lonlat }] : [];
+    return [...base, ...trust, ...similarity];
+  }, [overlaysQuery.data, heatmap, trustQuery.data]);
 
   const similar = useMutation({
     mutationFn: (input) => api.optical.similar(sceneId, input),
@@ -1096,7 +1168,7 @@ function RunView({ api, sceneId, providers, userId, onOpenRun }) {
               drawable={false}
               overlays={overlays}
               activeOverlayId={activeLayer}
-              onOverlayChange={setActiveLayer}
+              onOverlayChange={chooseLayer}
               clickMode={mode !== null}
               onMapClick={(point) => {
                 if (inspectMode) {
@@ -1116,7 +1188,7 @@ function RunView({ api, sceneId, providers, userId, onOpenRun }) {
               focusBox={focusBox}
               heightClass="h-[30rem]"
             />
-            <div className="mt-3"><Legend layer={activeLayer} classes={classes} /></div>
+            <div className="mt-3"><Legend layer={activeLayer} classes={classes} trust={trustQuery} /></div>
             {overlaysQuery.isError && <div className="mt-3"><Notice tone="warn" icon={CircleAlert}>The map layers could not be loaded. The numbers below are unaffected.</Notice></div>}
             {download.error && <div className="mt-3"><Notice tone="error" icon={CircleAlert}>{download.error.message}</Notice></div>}
             <div className="mt-4 space-y-3">

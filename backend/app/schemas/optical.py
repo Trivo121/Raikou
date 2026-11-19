@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from enum import Enum
 import math
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -358,6 +358,40 @@ class OpticalZonalResponse(BaseModel):
     caveats: list[str] = Field(default_factory=list)
     sources: list[str] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
+
+
+class OpticalTrustImageRead(BaseModel):
+    # A palette PNG, transparent where there is nothing to flag, placed by the run's own corners
+    # (top-left first, clockwise), exactly as the similarity heatmap is.
+    data_url: str
+    width: int
+    height: int
+    corners_lonlat: list[list[float]]
+
+
+class OpticalTrustLegendRead(BaseModel):
+    label: str
+    color: str
+    area_sqkm: float
+    # Of the mapped area, or of the area both maps cover; the layer's `basis` says which.
+    share_pct: float | None = None
+
+
+class OpticalTrustLayerRead(BaseModel):
+    id: Literal["weak_spots", "differs"]
+    label: str
+    summary: str
+    basis: str
+    image: OpticalTrustImageRead | None = None
+    legend: list[OpticalTrustLegendRead] = Field(default_factory=list)
+    caveats: list[str] = Field(default_factory=list)
+    # Why the layer cannot be drawn for this run (a raster it needs is missing or unreadable).
+    unavailable: str | None = None
+
+
+class OpticalTrustResponse(BaseModel):
+    layers: list[OpticalTrustLayerRead] = Field(default_factory=list)
+    sources: list[str] = Field(default_factory=list)
 
 
 class OpticalRunDetail(OpticalRunRead):

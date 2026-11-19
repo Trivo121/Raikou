@@ -40,6 +40,7 @@ export const apiPaths = {
   opticalSimilar: (sceneId) => `/api/v1/optical/runs/${encodeURIComponent(sceneId)}/similar`,
   opticalProbe: (sceneId) => `/api/v1/optical/runs/${encodeURIComponent(sceneId)}/probe`,
   opticalZonal: (sceneId) => `/api/v1/optical/runs/${encodeURIComponent(sceneId)}/zonal`,
+  opticalTrust: (sceneId) => `/api/v1/optical/runs/${encodeURIComponent(sceneId)}/trust`,
   patch: (patchId) => `/api/v1/patches/${encodeURIComponent(patchId)}`,
   evidenceSearch: '/api/v1/search',
   projectConversations: (projectId, sceneId) => {
@@ -416,6 +417,11 @@ export function createApiClient(getAccessToken) {
       // Class statistics for an outline drawn inside the run: input is { polygon: [[lon, lat], ...] }.
       zonal(sceneId, input, { signal } = {}) {
         return request(apiPaths.opticalZonal(sceneId), { method: 'POST', body: JSON.stringify(input), signal });
+      },
+      // Where to doubt the map: weak spots and differences from WorldCover, drawn from the stored rasters.
+      // The whole class, score and reference rasters are read, so allow longer than the usual 30 s.
+      trust(sceneId, { signal } = {}) {
+        return request(apiPaths.opticalTrust(sceneId), { signal, timeoutMs: 90_000 });
       },
     },
     jobs: {

@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 // maplibre-gl v6 ships named ESM exports only; there is no default export.
 // `Map` is aliased because it otherwise shadows the global Map constructor.
 import { AttributionControl, LngLatBounds, Map as MapLibreMap, NavigationControl, setWorkerUrl } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import { Layers, Square, Trash2 } from 'lucide-react';
+import { Layers, Square, SquareSplitHorizontal, Trash2 } from 'lucide-react';
 
 // maplibre looks for its worker next to its own module file, which does not exist once
 // it is bundled: in production the drawn box and every other GeoJSON layer then never
@@ -209,6 +209,46 @@ function validCorners(corners) {
     && corners.every((c) => Array.isArray(c) && Number.isFinite(c[0]) && Number.isFinite(c[1]));
 }
 
+// Comparing two overlays with a swipe. One canvas holds the left part of one overlay image and the
+// right part of the other; the map draws it where the overlays go. The split is a fraction of the
+// image's width, so it follows the image's own edges and is shown on the map as a line between them.
+// The canvas is capped so the texture the map uploads on every drag stays small.
+const COMPARE_MAX_PX = 2048;
+
+function lerp(a, b, f) {
+  return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
+}
+
+function splitLine(corners, f) {
+  return {
+    type: 'FeatureCollection',
+    features: [{
+      type: 'Feature',
+      properties: {},
+      geometry: { type: 'LineString', coordinates: [lerp(corners[0], corners[1], f), lerp(corners[3], corners[2], f)] },
+    }],
+  };
+}
+
+// An ImageBitmap has width and height; an HTMLImageElement has them as naturalWidth and naturalHeight.
+const sizeOf = (image) => ({ width: image.naturalWidth || image.width, height: image.naturalHeight || image.height });
+
+// The left `f` of `a` and the right `1 - f` of `b`, side by side. The two images cover the same
+// ground, so each is cut at the same fraction of its own width, whatever its size.
+function drawSplit(canvas, a, b, f) {
+  const context = canvas.getContext('2d');
+  const { width, height } = canvas;
+  context.clearRect(0, 0, width, height);
+  context.imageSmoothingEnabled = false;
+  const cut = Math.round(width * f);
+  const sa = sizeOf(a);
+  const sb = sizeOf(b);
+  const aCut = Math.round(sa.width * f);
+  const bCut = Math.round(sb.width * f);
+  if (cut > 0 && aCut > 0) context.drawImage(a, 0, 0, aCut, sa.height, 0, 0, cut, height);
+  if (cut < width && bCut < sb.width) context.drawImage(b, bCut, 0, sb.width - bCut, sb.height, cut, 0, width - cut, height);
+}
+
 /**
  * The AOI map. Purely presentational: it owns the maplibre instance and
  * reports a bounding box out, and knows nothing about searching or scenes.
@@ -216,7 +256,9 @@ function validCorners(corners) {
  * Optional extras for the optical page, all inert when omitted:
  * - `overlays`: georeferenced images ({ id, label, url, corners }) drawn under
  *   the AOI, one visible at a time (`activeOverlayId` / `onOverlayChange`),
- *   with an opacity slider;
+ *   with an opacity slider and, once two have loaded, a swipe to compare any two.
+ *   An entry without a `url` yet is listed but not drawn; `separated: true`
+ *   starts a new group in the layer bar;
  * - `clickMode` + `onMapClick`: a plain click reports its lng/lat instead of
  *   selecting a footprint (used for "find similar areas");
  * - `marker`: one highlighted point; `focusBox`: a box to frame when it changes;
@@ -265,6 +307,15 @@ export default function AoiMapPicker({
   const [armed, setArmed] = useState(false);
   const [basemap, setBasemap] = useState('s2');
   const [overlayOpacity, setOverlayOpacity] = useState(0.85);
+  // Swipe: the two overlay ids being compared (or null), and where the split is, 0 to 1 of the image's width.
+  const [compare, setCompare] = useState(null);
+  const [split, setSplit] = useState(0.5);
+  const splitRef = useRef(split);
+  splitRef.current = split;
+  const opacityRef = useRef(overlayOpacity);
+  opacityRef.current = overlayOpacity;
+  // The canvas the map reads, the two decoded images on it, and decoded images by url.
+  const compareRef = useRef({ canvas: null, a: null, b: null, bitmaps: new Map() });
   // Text drafts for the coordinate boxes, so a half-typed "-" or "12." is not
   // rejected mid-keystroke.
   const [draft, setDraft] = useState(null);
@@ -608,12 +659,13 @@ export default function AoiMapPicker({
       }
       onMap.set(id, { key });
     });
+    // While two layers are being compared, the comparison is the only overlay drawn.
     onMap.forEach((_, id) => {
-      map.setLayoutProperty(`ov-${id}`, 'visibility', id === activeOverlayId ? 'visible' : 'none');
+      map.setLayoutProperty(`ov-${id}`, 'visibility', id === activeOverlayId && !compare ? 'visible' : 'none');
     });
     // overlayOpacity is applied by its own effect below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, overlays, activeOverlayId]);
+  }, [ready, overlays, activeOverlayId, compare]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -621,7 +673,111 @@ export default function AoiMapPicker({
     overlaysOnMapRef.current.forEach((_, id) => {
       if (map.getLayer(`ov-${id}`)) map.setPaintProperty(`ov-${id}`, 'raster-opacity', overlayOpacity);
     });
+    if (map.getLayer('ov-compare')) map.setPaintProperty('ov-compare', 'raster-opacity', overlayOpacity);
   }, [ready, overlayOpacity]);
+
+  // Swipe. The overlays that have an image yet, and the two being compared.
+  const usable = useMemo(
+    () => (overlays || []).filter((o) => o?.id && o?.url && validCorners(o.corners)),
+    [overlays],
+  );
+  const compareLeft = compare ? usable.find((o) => o.id === compare.left) : null;
+  const compareRight = compare ? usable.find((o) => o.id === compare.right) : null;
+  // A data URL can be megabytes, so the key names an image by its length and two samples of it.
+  const fingerprint = (url) => `${url.length}:${url.slice(-24)}:${url.slice(url.length >> 1, (url.length >> 1) + 24)}`;
+  const compareKey = compareLeft && compareRight
+    ? `${compareLeft.id}=${fingerprint(compareLeft.url)}|${compareRight.id}=${fingerprint(compareRight.url)}|${JSON.stringify(compareLeft.corners)}`
+    : '';
+
+  // A layer that was being compared is gone: leave the comparison rather than show half of one.
+  useEffect(() => {
+    if (compare && !(compareLeft && compareRight)) setCompare(null);
+  }, [compare, compareLeft, compareRight]);
+
+  // Decode both images, put the split on a canvas and give the map that canvas as an image source.
+  // A canvas source is the way to move the split smoothly: encoding a new PNG on every drag step
+  // would take a few hundred milliseconds each. Layers are removed first and not in the cleanup,
+  // because the map is already gone when this effect is cleaned up on unmount.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!ready || !map) return undefined;
+    ['compare-line', 'compare-line-casing', 'ov-compare'].forEach((id) => { if (map.getLayer(id)) map.removeLayer(id); });
+    ['compare-line', 'compare'].forEach((id) => { if (map.getSource(id)) map.removeSource(id); });
+    if (!compareKey) return undefined;
+    let cancelled = false;
+    const decode = async (overlay) => {
+      // The map decoded this image when the overlay was added, while its signed URL was still valid
+      // (they last about 90 seconds), so ask the map for it before fetching the URL again.
+      const held = map.getSource(`ov-${overlay.id}`)?.image;
+      if (held && sizeOf(held).width > 0) return held;
+      const { bitmaps } = compareRef.current;
+      if (!bitmaps.has(overlay.url)) {
+        const response = await fetch(overlay.url);
+        if (!response.ok) throw new Error('A layer image could not be loaded.');
+        bitmaps.set(overlay.url, await createImageBitmap(await response.blob()));
+        while (bitmaps.size > 6) {
+          const [oldest] = bitmaps.keys();
+          bitmaps.get(oldest).close?.();
+          bitmaps.delete(oldest);
+        }
+      }
+      return bitmaps.get(overlay.url);
+    };
+    Promise.all([decode(compareLeft), decode(compareRight)]).then(([a, b]) => {
+      if (cancelled || !mapRef.current) return;
+      const size = sizeOf(a);
+      const scale = Math.min(1, COMPARE_MAX_PX / Math.max(size.width, size.height));
+      const canvas = compareRef.current.canvas || document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(size.width * scale));
+      canvas.height = Math.max(1, Math.round(size.height * scale));
+      compareRef.current = { ...compareRef.current, canvas, a, b };
+      drawSplit(canvas, a, b, splitRef.current);
+      const { corners } = compareLeft;
+      map.addSource('compare', { type: 'canvas', canvas, coordinates: corners, animate: false });
+      map.addLayer({
+        id: 'ov-compare',
+        type: 'raster',
+        source: 'compare',
+        paint: { 'raster-opacity': opacityRef.current, 'raster-resampling': 'nearest', 'raster-fade-duration': 0 },
+      }, 'footprints-fill');
+      map.addSource('compare-line', { type: 'geojson', data: splitLine(corners, splitRef.current) });
+      map.addLayer({ id: 'compare-line-casing', type: 'line', source: 'compare-line', paint: { 'line-color': '#0b0b0e', 'line-width': 5, 'line-opacity': 0.7 } }, 'footprints-fill');
+      map.addLayer({ id: 'compare-line', type: 'line', source: 'compare-line', paint: { 'line-color': '#ffffff', 'line-width': 2 } }, 'footprints-fill');
+    }).catch(() => {
+      if (!cancelled) setCompare(null);
+    });
+    return () => { cancelled = true; };
+    // compareKey names everything this reads from the two overlays.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, compareKey]);
+
+  // Moving the slider redraws the canvas and has the map upload it once (play, then pause, runs the
+  // source's update for exactly one frame).
+  useEffect(() => {
+    const map = mapRef.current;
+    const { canvas, a, b } = compareRef.current;
+    const source = ready && map && compareKey ? map.getSource('compare') : null;
+    if (!source || !canvas || !a || !b) return;
+    drawSplit(canvas, a, b, split);
+    source.play();
+    source.pause();
+    map.getSource('compare-line')?.setData(splitLine(compareLeft.corners, split));
+    // The split is the only thing this follows.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, split]);
+
+  const toggleCompare = () => {
+    if (compare) {
+      setCompare(null);
+      return;
+    }
+    const left = usable[0];
+    const right = usable.find((o) => o.id === activeOverlayId && o.id !== left?.id) || usable.find((o) => o.id !== left?.id);
+    if (left && right) {
+      setSplit(0.5);
+      setCompare({ left: left.id, right: right.id });
+    }
+  };
 
   useEffect(() => {
     const map = mapRef.current;
@@ -796,25 +952,37 @@ export default function AoiMapPicker({
           <div className="inline-flex flex-wrap items-center gap-1 rounded-md border border-white/[0.1] p-0.5" role="group" aria-label="Map layer">
             <button
               type="button"
-              onClick={() => onOverlayChange?.(null)}
-              aria-pressed={!activeOverlayId}
-              className={`rounded px-2 py-1 text-[11px] font-semibold transition ${!activeOverlayId ? 'bg-white/[0.12] text-white' : 'text-zinc-400 hover:text-zinc-200'}`}
+              onClick={() => { setCompare(null); onOverlayChange?.(null); }}
+              aria-pressed={!activeOverlayId && !compare}
+              className={`rounded px-2 py-1 text-[11px] font-semibold transition ${!activeOverlayId && !compare ? 'bg-white/[0.12] text-white' : 'text-zinc-400 hover:text-zinc-200'}`}
             >
               Basemap
             </button>
             {overlays.map((overlay) => (
-              <button
-                key={overlay.id}
-                type="button"
-                onClick={() => onOverlayChange?.(overlay.id)}
-                aria-pressed={activeOverlayId === overlay.id}
-                className={`rounded px-2 py-1 text-[11px] font-semibold transition ${activeOverlayId === overlay.id ? 'bg-sky-400/20 text-sky-100' : 'text-zinc-400 hover:text-zinc-200'}`}
-              >
-                {overlay.label}
-              </button>
+              <Fragment key={overlay.id}>
+                {overlay.separated && <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-white/[0.15]" />}
+                <button
+                  type="button"
+                  onClick={() => { setCompare(null); onOverlayChange?.(overlay.id); }}
+                  aria-pressed={activeOverlayId === overlay.id && !compare}
+                  className={`rounded px-2 py-1 text-[11px] font-semibold transition ${activeOverlayId === overlay.id && !compare ? 'bg-sky-400/20 text-sky-100' : 'text-zinc-400 hover:text-zinc-200'}`}
+                >
+                  {overlay.label}
+                </button>
+              </Fragment>
             ))}
           </div>
-          {activeOverlayId && (
+          {usable.length >= 2 && (
+            <button
+              type="button"
+              onClick={toggleCompare}
+              aria-pressed={Boolean(compare)}
+              className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1.5 text-[11px] font-semibold transition ${compare ? 'border-sky-400/40 bg-sky-400/15 text-sky-100' : 'border-white/[0.1] text-zinc-400 hover:text-zinc-200'}`}
+            >
+              <SquareSplitHorizontal size={12} /> Compare
+            </button>
+          )}
+          {(activeOverlayId || compare) && (
             <label className="ml-auto flex items-center gap-2 text-[11px] text-zinc-500">
               Opacity
               <input
@@ -828,6 +996,41 @@ export default function AoiMapPicker({
                 aria-label="Layer opacity"
               />
             </label>
+          )}
+          {compare && (
+            <div className="flex basis-full flex-wrap items-center gap-2 text-[11px] text-zinc-400">
+              <label className="flex items-center gap-1.5">
+                Left
+                <select
+                  value={compare.left}
+                  onChange={(event) => setCompare({ ...compare, left: event.target.value })}
+                  className="rounded-md border border-white/[0.1] bg-black/30 px-1.5 py-1 text-[11px] text-zinc-200"
+                >
+                  {usable.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+                </select>
+              </label>
+              <input
+                type="range"
+                min="0"
+                max="100"
+                step="1"
+                value={Math.round(split * 100)}
+                onChange={(event) => setSplit(Number(event.target.value) / 100)}
+                className="w-48 accent-sky-400"
+                aria-label="Swipe position"
+              />
+              <label className="flex items-center gap-1.5">
+                Right
+                <select
+                  value={compare.right}
+                  onChange={(event) => setCompare({ ...compare, right: event.target.value })}
+                  className="rounded-md border border-white/[0.1] bg-black/30 px-1.5 py-1 text-[11px] text-zinc-200"
+                >
+                  {usable.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+                </select>
+              </label>
+              <span className="text-zinc-500">Slide to move the white line on the map.</span>
+            </div>
           )}
         </div>
       )}
