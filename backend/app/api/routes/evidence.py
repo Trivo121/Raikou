@@ -68,6 +68,7 @@ from app.services.processing.optical_chat import (
     optical_context_text,
     verify_fallback_text,
 )
+from app.services.processing.optical_learn import compose_learn_answer
 from app.services.processing.optical_selection_chat import (
     compose_selection_answer,
     compose_selection_failure,
@@ -1717,7 +1718,7 @@ async def _stream_optical_chat(
                 intent=intent,
             )
         ]
-        if record is not None and route.scope == "run"
+        if record is not None and route.scope == "run" and intent != "learn"
         else []
     )
     user_message = await _insert_message(
@@ -1756,6 +1757,16 @@ async def _stream_optical_chat(
 
     async def event_stream() -> AsyncIterator[str]:
         yield _ndjson("conversation", {"id": str(conversation_id), "project_id": str(project_id), "scene_id": str(scene_id)})
+        if intent == "learn":
+            # A question about what the references say needs no record: the curated notes answer it, with their sources.
+            yield _ndjson("status", {"state": "optical_learn", "message": "Looking this up in the reference notes."})
+            reply = compose_learn_answer(request.query, scene_id=str(scene_id))
+            reply_citations = [EvidenceCitation.model_validate(item).model_dump(mode="json") for item in reply.citations]
+            assistant = await persist(reply.text, reply.mode, "complete", cited=reply_citations)
+            yield _ndjson("citations", reply_citations)
+            yield _ndjson("text", reply.text)
+            yield _ndjson("done", {"status": "complete", "message_id": str(assistant["id"]) if assistant else None})
+            return
         yield _ndjson("status", {
             "state": "optical_record" if record is not None else "empty",
             "retrieval_state": "empty",

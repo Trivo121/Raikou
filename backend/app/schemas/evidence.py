@@ -86,6 +86,9 @@ class EvidenceCitation(BaseModel):
         # An optical run's stored rasters read at the spot or area the user selected
         # (provenance.kind is "probe" or "zonal"). A measurement, not detector evidence.
         "raster_query",
+        # A note from the curated reference corpus (provenance.url is the source it rests on,
+        # provenance.locators say where in it). Not an observation of the scene at all.
+        "reference_doc",
     ]
     source_id: UUID | str
     scene_id: UUID

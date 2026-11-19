@@ -9,6 +9,8 @@
 --   optical_selection_unavailable  the selection could not be read (outside the run, a raster
 --                                  missing or unreadable); the reply says so in plain words
 --   optical_grounded_rejected      a model answer that failed the checks, replaced by a fixed reply
+--   optical_learn                  a knowledge question answered from the curated reference notes
+--                                  (what WorldCover, Sentinel-2 and the indices are), with their sources
 --
 -- Without these the first such reply would fail its insert and abort the NDJSON stream
 -- mid-response.
@@ -55,6 +57,7 @@ alter table public.messages
         'optical_grounded',
         'optical_grounded_failed',
         'optical_grounded_rejected',
+        'optical_learn',
         'optical_selection_point',
         'optical_selection_area',
         'optical_selection_unavailable'

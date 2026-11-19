@@ -22,6 +22,8 @@ from __future__ import annotations
 import re
 from typing import Any, Literal
 
+from app.services.processing.optical_learn import learn_question
+
 OPTICAL_RECORD_TYPE = "optical_scene_analysis"
 
 OpticalIntent = Literal[
@@ -37,6 +39,7 @@ OpticalIntent = Literal[
     "method",
     "area",
     "summary",
+    "learn",
     "general",
 ]
 
@@ -51,6 +54,8 @@ MESSAGE_MODES = (
     "optical_grounded_failed",
     # A model answer that failed the checks in verify_fallback_text, replaced by a fixed reply.
     "optical_grounded_rejected",
+    # A knowledge question answered from the curated reference notes (optical_learn).
+    "optical_learn",
     # Questions about what the user selected on the map (optical_selection_chat): composed from
     # what the run's stored rasters say there, or a plain account of why they could not be read.
     "optical_selection_point",
@@ -143,6 +148,10 @@ def classify_optical_query(query: str) -> OpticalIntent:
         return "refuse_objects"
     if _matches(_OWNERSHIP, text):
         return "refuse_ownership"
+    # A knowledge question the reference notes cover ("what is NDVI", "how accurate is WorldCover") is answered
+    # from them; the lookup is strict, so a question about this run goes on to the intents below.
+    if learn_question(query) is not None:
+        return "learn"
     for intent, patterns in (
         ("download", _DOWNLOAD),
         ("spectral", _SPECTRAL),
@@ -171,6 +180,8 @@ def message_mode(intent: OpticalIntent) -> str:
         return "optical_refusal"
     if intent == "general":
         return "optical_grounded"
+    if intent == "learn":
+        return "optical_learn"
     return f"optical_record_{intent}"
 
 

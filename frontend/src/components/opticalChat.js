@@ -21,11 +21,14 @@ export const SUGGESTIONS = {
     'How reliable is the map here?',
     'What are the typical NDVI, MNDWI and NDBI here?',
   ],
+  // The last two are answered from the reference notes, with links to where each statement comes from.
   run: [
     'How much of each class is there?',
     'How does the map compare with WorldCover 2021?',
     'How far can I trust this map?',
     'When was the image taken?',
+    'What does NDVI mean?',
+    'How accurate is WorldCover 2021?',
   ],
 };
 
@@ -73,7 +76,19 @@ export function splitMarkers(text) {
     });
 }
 
-// Only answers built from the stored layers carry markers; the citations say which they are.
+// Only answers built from the stored layers, or from the reference notes, carry markers; the citations say which they are.
+const NUMBERED_SOURCES = new Set(['raster_query', 'reference_doc']);
+
 export function hasMarkers(citations) {
-  return Array.isArray(citations) && citations.some((citation) => citation?.source_type === 'raster_query');
+  return Array.isArray(citations) && citations.some((citation) => NUMBERED_SOURCES.has(citation?.source_type));
+}
+
+// A link out to a reference, or null. Only web addresses become links, whatever the record says.
+export function externalUrl(value) {
+  try {
+    const url = new URL(String(value));
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : null;
+  } catch {
+    return null;
+  }
 }

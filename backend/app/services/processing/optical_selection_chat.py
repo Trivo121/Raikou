@@ -23,6 +23,7 @@ import re
 from typing import Any, Literal
 
 from app.services.optical.probe import RASTER_LABELS
+from app.services.processing.cited_text import Draft, Reply
 from app.services.processing.optical_chat import (
     OPTICAL_RECORD_TYPE,
     OpticalIntent,
@@ -98,7 +99,7 @@ def route_question(query: str, selection: SelectionKind | None) -> Route:
     """
     intent = classify_optical_query(query)
     run = Route("run", intent)
-    if selection is None or intent.startswith("refuse_") or intent in ("download", "similarity"):
+    if selection is None or intent.startswith("refuse_") or intent in ("download", "similarity", "learn"):
         return run
     text = _normalize(query)
     strong, weak = _matches(_STRONG, text), _matches(_WEAK, text)
@@ -143,43 +144,7 @@ def route_mode(route: Route, selection: SelectionKind | None) -> str:
 # --------------------------------------------------------------------------- numbered evidence
 
 
-@dataclass(frozen=True)
-class Reply:
-    mode: str
-    text: str
-    citations: list[dict[str, Any]]
-
-
-class _Draft:
-    """Sentences with the evidence each was built from, numbered in order of first use."""
-
-    def __init__(self, evidence: dict[str, dict[str, Any]]) -> None:
-        self.evidence = evidence
-        self.rows: list[tuple[str, tuple[str, ...]]] = []
-
-    def add(self, text: str, *keys: str) -> None:
-        missing = [key for key in keys if key not in self.evidence]
-        if missing:
-            raise KeyError(f"sentence cites evidence that was not registered: {missing}")
-        self.rows.append((text, tuple(dict.fromkeys(keys))))
-
-    def blank(self) -> None:
-        if self.rows and self.rows[-1][0]:
-            self.rows.append(("", ()))
-
-    def render(self) -> tuple[str, list[str]]:
-        """The text with [n] markers, and the evidence keys in citation order."""
-        order: list[str] = []
-        for _, keys in self.rows:
-            order += [key for key in keys if key not in order]
-        number = {key: index for index, key in enumerate(order, start=1)}
-        lines = []
-        for text, keys in self.rows:
-            marks = "".join(f"[{n}]" for n in sorted(number[key] for key in keys))
-            lines.append(f"{text} {marks}" if marks else text)
-        while lines and not lines[-1]:
-            lines.pop()
-        return "\n".join(lines), order
+_Draft = Draft  # the name this module's tests and builders have always used
 
 
 def _citation(spec: dict[str, Any], *, scene_id: str, record_artifact_id: str | None) -> dict[str, Any]:

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Bot, Crosshair, FileImage, Layers, LoaderCircle, MessageSquare, Plus, Ruler, Send, ShieldCheck, X } from 'lucide-react';
-import { hasMarkers, splitMarkers, streamBody } from './opticalChat';
+import { AlertTriangle, Bot, Crosshair, ExternalLink, FileImage, Layers, LoaderCircle, MessageSquare, Plus, Ruler, Send, ShieldCheck, X } from 'lucide-react';
+import { externalUrl, hasMarkers, splitMarkers, streamBody } from './opticalChat';
 
 function readable(value, fallback = 'Not available') {
   if (!value) return fallback;
@@ -186,14 +186,33 @@ function CitationCards({ citations, onOpenPatch, onOpenPreview, onOpenScene }) {
   );
 }
 
-// The sources behind an answer about a selection: numbered as its markers are, named by what was read.
+// What a reader needs to check a reference note against its source: the kind of document, who published it, which
+// version, under what licence, when it was last read against the live document, and a link to it.
+function ReferenceFacts({ provenance }) {
+  const link = externalUrl(provenance.url);
+  const about = [provenance.source_kind, provenance.publisher, provenance.version].filter(Boolean).join(' · ');
+  return <>
+    {about && <p className="mt-1 text-zinc-500">{about}</p>}
+    {provenance.license && <p className="text-zinc-500">Licence: {provenance.license}</p>}
+    {provenance.citation && <p className="mt-1 line-clamp-3 text-zinc-500" title={provenance.citation}>{provenance.citation}</p>}
+    {(link || provenance.verified_on) && <p className="mt-1 flex flex-wrap items-center gap-x-3 text-zinc-500">
+      {link && <a href={link} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-semibold text-sky-300 hover:text-sky-200">Open the source <ExternalLink size={11} aria-hidden="true" /></a>}
+      {provenance.verified_on && <span>Checked {provenance.verified_on}</span>}
+    </p>}
+  </>;
+}
+
+// The sources behind an answer about a selection or a reference note: numbered as its markers are, named by what was read.
 function SourceCards({ citations }) {
   return <div className="mt-2 grid gap-2 sm:grid-cols-2">{citations.slice(0, 8).map((citation, index) => {
-    const rasters = Array.isArray(citation.provenance?.rasters) ? citation.provenance.rasters : [];
+    const provenance = citation.provenance || {};
+    const rasters = Array.isArray(provenance.rasters) ? provenance.rasters : [];
     return <div key={`${citation.source_type}-${citation.source_id}-${index}`} className="rounded-lg border border-white/[0.08] bg-black/15 p-2.5 text-[11px] leading-5 text-zinc-400">
-      <div className="flex items-center gap-1.5 font-semibold text-zinc-200"><span className="grid h-4 min-w-4 place-items-center rounded border border-sky-400/30 bg-sky-400/10 px-1 text-[10px] text-sky-200">{index + 1}</span>{citation.provenance?.label || readable(citation.source_type)}</div>
-      <p className="mt-1 line-clamp-3">{citation.why_provided}</p>
+      <div className="flex items-center gap-1.5 font-semibold text-zinc-200"><span className="grid h-4 min-w-4 place-items-center rounded border border-sky-400/30 bg-sky-400/10 px-1 text-[10px] text-sky-200">{index + 1}</span>{provenance.label || readable(citation.source_type)}</div>
+      {/* A reference's places in its source are what a reader goes to check, so they are not cut short. */}
+      <p className={citation.source_type === 'reference_doc' ? 'mt-1' : 'mt-1 line-clamp-3'}>{citation.why_provided}</p>
       {rasters.length > 0 && <p className="mt-1 text-zinc-500">Read: {rasters.join(' · ')}</p>}
+      {citation.source_type === 'reference_doc' && <ReferenceFacts provenance={provenance} />}
     </div>;
   })}</div>;
 }
