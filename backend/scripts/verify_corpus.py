@@ -36,6 +36,7 @@ import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # backend/, so ``app`` imports when this is run as a script
 
+from app.services.optical.citation_data import REFERENCES  # noqa: E402
 from app.services.optical.corpus import Source  # noqa: E402
 from app.services.optical.corpus_data import SOURCES  # noqa: E402
 
@@ -43,12 +44,31 @@ USER_AGENT = "raikou-corpus-check/1.0"
 TIMEOUT_SECONDS = 40
 PASS, FAIL, UNREACHABLE, SKIPPED = "pass", "fail", "unreachable", "skipped"
 
+def _as_listed(ref) -> list[str]:
+    """Authors as Zenodo lists a record's creators: 'Family, Given'."""
+    return [f"{family}, {given}" for family, given in ref.authors]
+
+
+def _as_named(ref) -> list[str]:
+    """Authors as an arXiv page lists them: 'Given Family'."""
+    return [f"{given} {family}" for family, given in ref.authors]
+
+
+def _journal(ref) -> dict:
+    """What Crossref must say about an article: the citation's own journal, volume, pages, year and authors."""
+    return {
+        "kind": "crossref", "journal": ref.container, "volume": ref.volume, "issue": ref.issue, "pages": ref.pages,
+        "year": str(ref.year), "authors": [family for family, _ in ref.authors],
+    }
+
+
 # What each source was read to say on VERIFIED (corpus_data.py), as phrases the live page must still contain.
+# The names in a citation are read from the same records (citation_data.py) that the formatter writes the citation from.
 CHECKS: dict[str, dict] = {
     "wc-zenodo": {
         "kind": "page",
         "phrases": ["ESA WorldCover 10 m 2021 v200", "Version v200", "Published October 28, 2022", "10.5281/zenodo.7254221",
-                    "Creative Commons Attribution 4.0", "Zanaga", "Tsendbazar"],
+                    "Creative Commons Attribution 4.0", *_as_listed(REFERENCES["zanaga2022"])],
     },
     "cc-by-4": {
         "kind": "page",
@@ -75,6 +95,18 @@ CHECKS: dict[str, dict] = {
     "zha-2003": {"kind": "crossref", "journal": "International Journal of Remote Sensing", "volume": "24", "issue": "3", "pages": "583-594", "year": "2003"},
     "olofsson-2014": {"kind": "crossref", "journal": "Remote Sensing of Environment", "volume": "148", "issue": None, "pages": "42-57", "year": "2014"},
     "olofsson-2025": {"kind": "ntrs", "title": "Accuracy and Area Estimation", "author": "Olofsson"},
+    # Behind "Cite this map".
+    "sentinel-notice": {"kind": "pdf", "bytes": "115881", "last_modified": "Thu, 28 Apr 2016 14:32:37 GMT"},
+    "olmoearth-licence": {
+        "kind": "page",
+        "phrases": ["OlmoEarth Artifact License", "You will cite Ai2 as the source of the Artifacts in any distribution of Artifacts or Derivatives",
+                    "military and defense-related applications", "intelligence gathering, or human surveillance and policing activities",
+                    "extractive activities", "drilling, mining, and deforestation",
+                    "include and require the use restrictions in Section 2 in all downstream distribution"],
+    },
+    "olmoearth-v12": {"kind": "page", "phrases": [REFERENCES["tseng2026"].title, *_as_named(REFERENCES["tseng2026"])]},
+    "olmoearth-v1": {"kind": "page", "phrases": [REFERENCES["herzog2025"].title, *_as_named(REFERENCES["herzog2025"])]},
+    "drusch-2012": _journal(REFERENCES["drusch2012"]),
 }
 
 
@@ -109,9 +141,11 @@ def check_pdf(source: Source, spec: dict) -> tuple[str, str]:
         problems.append("it is not a PDF")
     if headers.get("Content-Length") != spec["bytes"]:
         problems.append(f"size is {headers.get('Content-Length')}, was {spec['bytes']}")
-    if (headers.get("ETag") or "").strip('"') != spec["etag"]:
+    if "etag" in spec and (headers.get("ETag") or "").strip('"') != spec["etag"]:
         problems.append("ETag changed, so the file was replaced")
-    return (FAIL, "; ".join(problems) + ": read it again") if problems else (PASS, "a PDF, same size and ETag as the one read")
+    if "last_modified" in spec and headers.get("Last-Modified") != spec["last_modified"]:
+        problems.append(f"last modified {headers.get('Last-Modified')}, was {spec['last_modified']}")
+    return (FAIL, "; ".join(problems) + ": read it again") if problems else (PASS, "a PDF, same size and date or ETag as the one read")
 
 
 def check_crossref(source: Source, spec: dict) -> tuple[str, str]:
@@ -128,6 +162,10 @@ def check_crossref(source: Source, spec: dict) -> tuple[str, str]:
     }
     want = {"title": source.title, **{key: spec[key] for key in ("journal", "volume", "issue", "pages", "year")}}
     problems = [f"{key}: the record says {got[key]!r}, the note says {value!r}" for key, value in want.items() if not _same(got[key], value)]
+    if "authors" in spec:  # the family names, in order
+        families = [author.get("family") for author in work.get("author") or []]
+        if families != spec["authors"]:
+            problems.append(f"authors: the record says {families!r}, the citation says {spec['authors']!r}")
     return (FAIL, "; ".join(problems)) if problems else (PASS, "the DOI's record matches the citation")
 
 
@@ -184,7 +222,7 @@ def main(argv: list[str] | None = None) -> int:
         if hasattr(sys.stdout, "reconfigure"):
             sys.stdout.reconfigure(encoding="utf-8")
         for source_id, status, detail in results:
-            print(f"{status.upper():12} {source_id:14} {detail}")
+            print(f"{status.upper():12} {source_id:18} {detail}")
         counts = {name: sum(1 for _, status, _ in results if status == name) for name in (PASS, FAIL, UNREACHABLE, SKIPPED)}
         print("\n" + ", ".join(f"{count} {name}" for name, count in counts.items() if count))
     return exit_code(results)

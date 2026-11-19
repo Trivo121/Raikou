@@ -148,7 +148,7 @@
     {"q": "How is it calculated?", "intent": null, "why": "'it' names nothing"},
     {"q": "Is it reliable?", "intent": "trust", "why": "'it' names nothing"},
     {"q": "What is its accuracy?", "intent": "trust", "why": "'its' names nothing"},
-    {"q": "How do I cite WorldCover?", "intent": "method", "why": "a citation block is a separate feature"},
+    {"q": "How do I cite WorldCover?", "intent": "cite", "why": "answered from the citation block (credit lines and references), not from a note"},
     {"q": "Why is the map blocky?", "intent": null, "why": "no note covers it"}
   ]
 }

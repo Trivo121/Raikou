@@ -3,7 +3,9 @@
 Every external source here was read against the live document on 2026-11-19: the two WorldCover
 reports as text (so each figure below is checked against its table), the two SentiWiki pages and the
 NASA page as rendered, and the three papers by their DOI records (and, for Zha et al., their
-abstract). Nothing is copied: a sentence states a fact and says where it is. A claim that rests on
+abstract). The sources added for "Cite this map" (the Sentinel legal notice, the OlmoEarth licence and
+its two reports, Drusch et al.) were read the same day: the notice and the licence in full, the reports
+and Drusch et al. by their records. Nothing is copied: a sentence states a fact and says where it is. A claim that rests on
 Raikou itself cites ``raikou`` and names the file or record field, and the tests tie its numbers to
 the code.
 
@@ -141,6 +143,65 @@ SOURCES: dict[str, Source] = {
             citation="Olofsson, P. (2025). Accuracy and area estimation. In Comprehensive Remote Sensing (2nd ed.). Elsevier.",
             verified_on=VERIFIED,
             checked="Read as text: the introduction on pixel counting, where a mapped area 'might be considerably different from the actual area'.",
+        ),
+        # The sources behind "Cite this map" (citation_data.py): the credit and licence wording, and the references.
+        Source(
+            id="sentinel-notice",
+            title="Legal notice on the use of Copernicus Sentinel Data and Service Information",
+            kind="report (PDF)",
+            url="https://sentinels.copernicus.eu/documents/247904/690755/Sentinel_Data_Legal_Notice",
+            publisher="European Commission, DG for Internal Market, Industry, Entrepreneurship and SMEs (Space Policy, Copernicus and Defence)",
+            version="2 pages, file dated 2016-04-28",
+            verified_on=VERIFIED,
+            checked=(
+                "Read as text: the notice to give when Sentinel data are communicated or distributed ('Copernicus Sentinel data [Year]') and the "
+                "wording when they have been adapted or modified ('Contains modified Copernicus Sentinel data [Year]'). The Copernicus Data "
+                "Space Ecosystem terms name this notice as the one that governs."
+            ),
+        ),
+        Source(
+            id="olmoearth-licence",
+            title="OlmoEarth Artifact License (LICENSE.txt in the OlmoEarth-v1_2-Base repository)",
+            kind="web page",
+            url="https://huggingface.co/allenai/OlmoEarth-v1_2-Base/raw/main/LICENSE.txt",
+            publisher="Allen Institute for AI (Ai2)",
+            version="repository revision 2e99a73, 2026-09-04",
+            license="OlmoEarth Artifact License",
+            verified_on=VERIFIED,
+            checked="Read in full: section 1 (use rights), section 2 (use restrictions) and section 3 (distribution: cite Ai2 as the source, keep the restrictions in downstream distribution).",
+        ),
+        Source(
+            id="olmoearth-v12",
+            title="OlmoEarth v1.2: A more efficient family of OlmoEarth models",
+            kind="preprint",
+            url="https://arxiv.org/abs/2605.20804",
+            publisher="arXiv (Allen Institute for AI)",
+            version="arXiv:2605.20804v3, revised 2026-08-14",
+            verified_on=VERIFIED,
+            checked=(
+                "arXiv record: title, the 11 authors in order and the submission history; the PDF's first page (byline 'Team OlmoEarth'). "
+                "The OlmoEarth-v1_2-Base model card names this report, and the OlmoEarth repository asks that a model be cited by its report."
+            ),
+        ),
+        Source(
+            id="olmoearth-v1",
+            title="OlmoEarth: Stable Latent Image Modeling for Multimodal Earth Observation",
+            kind="preprint",
+            url="https://arxiv.org/abs/2511.13655",
+            publisher="arXiv (Allen Institute for AI)",
+            version="arXiv:2511.13655v1, 2025-11-17",
+            verified_on=VERIFIED,
+            checked="arXiv record: title, the 26 authors in order, a single version and no journal reference. The OlmoEarth repository calls it the original report.",
+        ),
+        Source(
+            id="drusch-2012",
+            title="Sentinel-2: ESA's Optical High-Resolution Mission for GMES Operational Services",
+            kind="journal article",
+            url="https://doi.org/10.1016/j.rse.2011.11.026",
+            publisher="Remote Sensing of Environment",
+            citation="Drusch, M., et al. (2012). Remote Sensing of Environment, 120, 25-36.",
+            verified_on=VERIFIED,
+            checked="Crossref record: title, the 15 authors in order, journal, volume, pages and year.",
         ),
     )
 }

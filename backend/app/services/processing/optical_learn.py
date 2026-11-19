@@ -66,7 +66,8 @@ def learn_question(query: str) -> Hit | None:
     return corpus().search(text)
 
 
-def _citation(source: Source, locators: list[str], *, scene_id: str, entry_id: str) -> dict[str, Any]:
+def reference_citation(source: Source, locators: list[str], *, scene_id: str, entry_id: str) -> dict[str, Any]:
+    """The source card for a reference document: where it is, who published it, and where in it to look."""
     return {
         "source_type": "reference_doc",
         "source_id": f"corpus:{source.id}",
@@ -113,5 +114,5 @@ def compose_learn_answer(query: str, *, scene_id: str) -> Reply:
         draft.blank()
         draft.add("You could also ask: " + " ".join(f"“{question}”" for question in entry.follow_ups))
     text, order = draft.render()
-    citations = [_citation(SOURCES[source_id], locators[source_id], scene_id=scene_id, entry_id=entry.id) for source_id in order]
+    citations = [reference_citation(SOURCES[source_id], locators[source_id], scene_id=scene_id, entry_id=entry.id) for source_id in order]
     return Reply(LEARN_MODE, text, citations)

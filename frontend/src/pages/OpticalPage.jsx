@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { useApi, useAuth } from '../auth/AuthProvider';
 import AoiMapPicker from '../components/AoiMapPicker';
+import CiteMap from '../components/CiteMap';
 import GroundedChatPanel from '../components/GroundedChatPanel';
 import { ASK_ID, SUGGESTIONS, areaSelection, pointSelection } from '../components/opticalChat';
 import { createClientRequestId } from '../utils/helpers';
@@ -1240,6 +1241,7 @@ function RunView({ api, sceneId, providers, userId, onOpenRun }) {
                 <TrustPanel record={record} />
                 <AgreementMatrix record={record} />
                 <SpectralTable record={record} />
+                <CiteMap citation={run.citation} fileStem={fileSlug(run.name)} />
               </div>
             ) : (
               <Notice icon={Info}>The scene record is not readable yet. Refresh in a moment.</Notice>

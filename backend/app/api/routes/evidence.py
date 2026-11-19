@@ -68,6 +68,7 @@ from app.services.processing.optical_chat import (
     optical_context_text,
     verify_fallback_text,
 )
+from app.services.processing.optical_cite import compose_cite_answer
 from app.services.processing.optical_learn import compose_learn_answer
 from app.services.processing.optical_selection_chat import (
     compose_selection_answer,
@@ -1718,7 +1719,7 @@ async def _stream_optical_chat(
                 intent=intent,
             )
         ]
-        if record is not None and route.scope == "run" and intent != "learn"
+        if record is not None and route.scope == "run" and intent not in ("learn", "cite")
         else []
     )
     user_message = await _insert_message(
@@ -1797,6 +1798,16 @@ async def _stream_optical_chat(
             except Exception:
                 logger.warning("Optical selection could not be read scene_id=%s", scene_id, exc_info=True)
                 reply = compose_selection_failure(None, None)
+            reply_citations = [EvidenceCitation.model_validate(item).model_dump(mode="json") for item in reply.citations]
+            assistant = await persist(reply.text, reply.mode, "complete", cited=reply_citations)
+            yield _ndjson("citations", reply_citations)
+            yield _ndjson("text", reply.text)
+            yield _ndjson("done", {"status": "complete", "message_id": str(assistant["id"]) if assistant else None})
+            return
+
+        if intent == "cite":
+            # Credit lines and references, with the sources they rest on numbered as the page's "Cite this map" card has them.
+            reply = compose_cite_answer(record, scene_id=str(scene_id))
             reply_citations = [EvidenceCitation.model_validate(item).model_dump(mode="json") for item in reply.citations]
             assistant = await persist(reply.text, reply.mode, "complete", cited=reply_citations)
             yield _ndjson("citations", reply_citations)

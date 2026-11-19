@@ -9,6 +9,7 @@ import urllib.error
 
 import pytest
 
+from app.services.optical.citation_data import REFERENCES
 from app.services.optical.corpus_data import SOURCES
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "verify_corpus.py"
@@ -55,6 +56,8 @@ def _work(script, source_id: str, **changes) -> bytes:
     }
     if spec["issue"]:
         work["issue"] = spec["issue"]
+    if spec.get("authors"):
+        work["author"] = [{"family": family, "given": "X."} for family in spec["authors"]]
     work.update(changes)
     return json.dumps({"message": work}).encode()
 
@@ -84,8 +87,20 @@ def test_each_page_check_expects_a_handful_of_phrases_and_a_pdf_check_pins_one_f
         if spec["kind"] == "page":
             assert len(spec["phrases"]) >= 5 and len(set(spec["phrases"])) == len(spec["phrases"]), sid
         if spec["kind"] == "pdf":
-            assert spec["bytes"].isdigit() and len(spec["etag"]) == 32, sid
-            assert SOURCES[sid].url.endswith(".pdf"), sid
+            assert spec["bytes"].isdigit() and SOURCES[sid].kind == "report (PDF)", sid
+            assert len(spec.get("etag", "x" * 32)) == 32 and (spec.get("etag") or spec.get("last_modified")), sid  # a size alone pins nothing
+
+
+def test_the_checks_read_every_authors_name_from_the_records_the_citations_are_written_from(script):
+    zanaga, tseng, herzog, drusch = (REFERENCES[i] for i in ("zanaga2022", "tseng2026", "herzog2025", "drusch2012"))
+
+    # Zenodo lists creators as 'Family, Given'; arXiv lists authors as 'Given Family'; Crossref keeps the family names in order.
+    assert script.CHECKS["wc-zenodo"]["phrases"][-len(zanaga.authors):] == [f"{f}, {g}" for f, g in zanaga.authors] and len(zanaga.authors) == 16
+    for ref, source_id in ((tseng, "olmoearth-v12"), (herzog, "olmoearth-v1")):
+        phrases = script.CHECKS[source_id]["phrases"]
+        assert phrases[0] == ref.title and phrases[1:] == [f"{g} {f}" for f, g in ref.authors]
+    assert script.CHECKS["drusch-2012"]["authors"] == [family for family, _ in drusch.authors] and len(drusch.authors) == 15
+    assert SOURCES["drusch-2012"].citation.startswith(f"{drusch.authors[0][0]}, ")
 
 
 # --------------------------------------------------------------------------
@@ -137,7 +152,20 @@ def test_a_pdf_must_still_be_the_file_that_was_read(script, serve):
     assert status == FAIL and "not a PDF" in detail
 
 
-@pytest.mark.parametrize("source_id", ["xu-2006", "zha-2003", "olofsson-2014"])
+def test_a_pdf_without_an_etag_is_pinned_by_its_size_and_its_date(script, serve):
+    spec = script.CHECKS["sentinel-notice"]
+    url = SOURCES["sentinel-notice"].url
+    same = {"Content-Length": spec["bytes"], "Last-Modified": spec["last_modified"]}
+
+    serve({url: (200, same, b"%PDF-1.3 ...")})
+    assert script.verify("sentinel-notice")[0] == PASS
+
+    serve({url: (200, {**same, "Last-Modified": "Mon, 01 Jan 2029 00:00:00 GMT"}, b"%PDF-1.3")})
+    status, detail = script.verify("sentinel-notice")
+    assert status == FAIL and "last modified" in detail
+
+
+@pytest.mark.parametrize("source_id", ["xu-2006", "zha-2003", "olofsson-2014", "drusch-2012"])
 def test_a_dois_record_must_still_say_what_the_citation_says(script, serve, source_id):
     url = "https://api.crossref.org/works/" + SOURCES[source_id].url.removeprefix("https://doi.org/")
 
@@ -150,6 +178,32 @@ def test_a_dois_record_must_still_say_what_the_citation_says(script, serve, sour
 
     serve({url: (200, {}, _work(script, source_id, title=["A different title"]))})
     assert script.verify(source_id)[0] == FAIL
+
+
+def test_a_reordered_or_missing_author_is_caught_where_the_citation_lists_them(script, serve):
+    url = "https://api.crossref.org/works/" + SOURCES["drusch-2012"].url.removeprefix("https://doi.org/")
+    families = script.CHECKS["drusch-2012"]["authors"]
+
+    serve({url: (200, {}, _work(script, "drusch-2012", author=[{"family": f} for f in reversed(families)]))})
+    status, detail = script.verify("drusch-2012")
+    assert status == FAIL and "authors" in detail
+
+    serve({url: (200, {}, _work(script, "drusch-2012", author=[{"family": f} for f in families[:-1]]))})
+    assert script.verify("drusch-2012")[0] == FAIL
+
+
+def test_an_author_missing_from_an_arxiv_page_is_named(script, serve):
+    ref = REFERENCES["tseng2026"]
+    page = lambda names: _page(ref.title, *names)  # noqa: E731
+    url = SOURCES["olmoearth-v12"].url
+    names = [f"{g} {f}" for f, g in ref.authors]
+
+    serve({url: (200, {}, page(names))})
+    assert script.verify("olmoearth-v12")[0] == PASS
+
+    serve({url: (200, {}, page(names[:-1]))})
+    status, detail = script.verify("olmoearth-v12")
+    assert status == FAIL and "Patrick Beukema" in detail
 
 
 def test_nasas_record_must_still_have_the_title_and_the_author(script, serve):

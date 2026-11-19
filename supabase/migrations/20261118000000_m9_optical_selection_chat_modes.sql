@@ -11,6 +11,8 @@
 --   optical_grounded_rejected      a model answer that failed the checks, replaced by a fixed reply
 --   optical_learn                  a knowledge question answered from the curated reference notes
 --                                  (what WorldCover, Sentinel-2 and the indices are), with their sources
+--   optical_record_cite            how to credit and cite a map from the run: the credit lines and
+--                                  references, with the sources they rest on numbered
 --
 -- Without these the first such reply would fail its insert and abort the NDJSON stream
 -- mid-response.
@@ -52,6 +54,7 @@ alter table public.messages
         'optical_record_method',
         'optical_record_area',
         'optical_record_summary',
+        'optical_record_cite',
         'optical_refusal',
         'optical_insufficient',
         'optical_grounded',

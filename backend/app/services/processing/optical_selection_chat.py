@@ -99,7 +99,7 @@ def route_question(query: str, selection: SelectionKind | None) -> Route:
     """
     intent = classify_optical_query(query)
     run = Route("run", intent)
-    if selection is None or intent.startswith("refuse_") or intent in ("download", "similarity", "learn"):
+    if selection is None or intent.startswith("refuse_") or intent in ("download", "similarity", "learn", "cite"):
         return run
     text = _normalize(query)
     strong, weak = _matches(_STRONG, text), _matches(_WEAK, text)

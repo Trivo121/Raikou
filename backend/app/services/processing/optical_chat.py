@@ -22,6 +22,7 @@ from __future__ import annotations
 import re
 from typing import Any, Literal
 
+from app.services.processing.optical_cite import plain_cite_answer
 from app.services.processing.optical_learn import learn_question
 
 OPTICAL_RECORD_TYPE = "optical_scene_analysis"
@@ -39,13 +40,14 @@ OpticalIntent = Literal[
     "method",
     "area",
     "summary",
+    "cite",
     "learn",
     "general",
 ]
 
 # Every message mode this module can produce; the messages_mode_check
 # migration must list each of them (tests/test_optical_chat.py checks).
-ANSWER_INTENTS = ("download", "spectral", "similarity", "change", "trust", "imagery", "method", "area", "summary")
+ANSWER_INTENTS = ("download", "spectral", "similarity", "change", "trust", "imagery", "method", "area", "summary", "cite")
 MESSAGE_MODES = (
     *(f"optical_record_{intent}" for intent in ANSWER_INTENTS),
     "optical_refusal",
@@ -89,6 +91,12 @@ _OWNERSHIP = (
     r"\btitle deeds?\b", r"\bpatta\b", r"\bkhasra\b", r"\bencroach\w*",
 )
 _DOWNLOAD = (r"\bdownload\w*", r"\bqgis\b", r"\barcgis\b", r"\bgis\b", r"\bshapefiles?\b", r"\bgeopackage\b", r"\bgpkg\b", r"\bgeotiffs?\b", r"\btiff?\b", r"\bcogs?\b", r"\bbundle\b", r"\bexport\w*", r"\bfiles?\b")
+# How to credit or cite the map: the credit lines, references and a methods sentence (optical_cite, the page's "Cite this map").
+_CITE = (
+    r"\bcit(?:e|es|ed|ing|ation|ations)\b", r"\bcredit(?:s|ed|ing)?\b", r"\battribution\b", r"\backnowledg\w*", r"\bbibtex\b",
+    r"\bapa\b", r"\bzotero\b", r"\bendnote\b", r"\breference list\b", r"\bmethods? (?:section|text|sentence|paragraph|statement)\b",
+    r"\bpublish\w*", r"\bpublication\b", r"\bpapers?\b", r"\bthesis\b", r"\bdissertation\b", r"\bmanuscript\b",
+)
 _SPECTRAL = (r"\bndvi\b", r"\bmndwi\b", r"\bndbi\b", r"\bspectral\b", r"\bind(?:ex|ices)\b", r"\bgreenness\b", r"\breflectance\b", r"\bbands?\b")
 _SIMILARITY = (r"\bsimilar\w*", r"\blooks? like\b", r"\bresembl\w*", r"\bsame (?:as|kind)\b", r"\bfind (?:more|other)\b", r"\blook alike\b")
 _CHANGE = (
@@ -154,6 +162,7 @@ def classify_optical_query(query: str) -> OpticalIntent:
         return "learn"
     for intent, patterns in (
         ("download", _DOWNLOAD),
+        ("cite", _CITE),
         ("spectral", _SPECTRAL),
         ("similarity", _SIMILARITY),
         ("change", _CHANGE),
@@ -575,6 +584,8 @@ _ANSWERS = {
     "method": lambda record, query: _method_answer(record),
     "download": lambda record, query: _download_answer(record),
     "summary": lambda record, query: _summary_answer(record),
+    # The chat route answers this one with numbered sources (compose_cite_answer); this is the same text without markers.
+    "cite": lambda record, query: plain_cite_answer(record),
 }
 
 

@@ -21,7 +21,8 @@ export const SUGGESTIONS = {
     'How reliable is the map here?',
     'What are the typical NDVI, MNDWI and NDBI here?',
   ],
-  // The last two are answered from the reference notes, with links to where each statement comes from.
+  // The last three are answered with links to where each statement comes from: two from the reference notes,
+  // and the credit lines and references for publishing a map from this run.
   run: [
     'How much of each class is there?',
     'How does the map compare with WorldCover 2021?',
@@ -29,6 +30,7 @@ export const SUGGESTIONS = {
     'When was the image taken?',
     'What does NDVI mean?',
     'How accurate is WorldCover 2021?',
+    'How do I cite this map?',
   ],
 };
 

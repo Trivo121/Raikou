@@ -244,7 +244,7 @@ ATTRIBUTION = {
         "https://doi.org/10.5281/zenodo.7254221"
     ),
     "olmoearth": (
-        "Built on OlmoEarth v1.2 Base by Ai2 (Herzog et al., 2026; Team OlmoEarth, "
+        "Built on OlmoEarth v1.2 Base by Ai2 (Herzog et al., 2025; Tseng et al., "
         "2026), released under the OlmoEarth Artifact License. The fine-tuned "
         "weights are a Derivative under that licence and carry its restrictions: no "
         "military or defence use (including intelligence gathering, human "

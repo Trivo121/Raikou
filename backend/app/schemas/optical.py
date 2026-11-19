@@ -394,8 +394,62 @@ class OpticalTrustResponse(BaseModel):
     sources: list[str] = Field(default_factory=list)
 
 
+class OpticalCitationSourceRead(BaseModel):
+    id: str
+    title: str
+    url: str | None = None
+    publisher: str | None = None
+    license: str | None = None
+    verified_on: str
+
+
+class OpticalCitationLineRead(BaseModel):
+    id: str
+    when: str
+    text: str
+    source_ids: list[str] = Field(default_factory=list)
+
+
+class OpticalCitationRunRead(BaseModel):
+    """One APA run: text, and whether it is set in italics."""
+
+    text: str
+    italic: bool = False
+
+
+class OpticalCitationReferenceRead(BaseModel):
+    id: str
+    label: str
+    apa: str
+    apa_parts: list[OpticalCitationRunRead] = Field(default_factory=list)
+    bibtex: str
+    url: str
+    source_id: str
+
+
+class OpticalCitationConditionRead(BaseModel):
+    id: str
+    label: str
+    text: str
+    source_ids: list[str] = Field(default_factory=list)
+
+
+class OpticalCitationRead(BaseModel):
+    """What to credit and cite when a map from this run is published (see services/optical/citation.py)."""
+
+    verified_on: str
+    credit_lines: list[OpticalCitationLineRead] = Field(default_factory=list)
+    methods: str
+    references: list[OpticalCitationReferenceRead] = Field(default_factory=list)
+    conditions: list[OpticalCitationConditionRead] = Field(default_factory=list)
+    notes: list[str] = Field(default_factory=list)
+    sources: list[OpticalCitationSourceRead] = Field(default_factory=list)
+
+
 class OpticalRunDetail(OpticalRunRead):
     # logical name -> artifact id, for previews (POST /artifacts/{id}/preview)
     # and downloads (POST /artifacts/{id}/download).
     artifacts: dict[str, str] = Field(default_factory=dict)
     record: dict[str, Any] | None = None
+    # Credit lines, a methods sentence and references, composed from the record; None until there is one.
+    citation: OpticalCitationRead | None = None

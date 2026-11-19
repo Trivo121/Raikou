@@ -22,6 +22,7 @@ from app.api.deps import CurrentUser, get_current_user, resolve_owned_project, r
 from app.core.config import settings
 from app.schemas.optical import (
     OpticalBudgetRead,
+    OpticalCitationRead,
     OpticalGridRead,
     OpticalModelRead,
     OpticalProbeRequest,
@@ -45,6 +46,7 @@ from app.schemas.optical import (
 )
 from app.services.acquisitions import copernicus, sentinel2
 from app.services.database import get_supabase
+from app.services.optical import citation as citation_service
 from app.services.optical import probe as probe_service
 from app.services.optical import similar as similar_service
 from app.services.optical import trust as trust_service
@@ -622,7 +624,15 @@ async def read_run(scene_id: UUID, current_user: CurrentUser = Depends(get_curre
         except Exception:
             logger.info("Could not read an optical scene record", exc_info=True)
             record = None
-    return OpticalRunDetail(**base, artifacts=artifacts, record=record)
+    # The credit lines and references for publishing a map from this run; a failure here must not hide the run.
+    citation = None
+    if record is not None:
+        try:
+            block = citation_service.compose(record)
+            citation = OpticalCitationRead.model_validate(block) if block is not None else None
+        except Exception:
+            logger.info("Could not compose the citation block", exc_info=True)
+    return OpticalRunDetail(**base, artifacts=artifacts, record=record, citation=citation)
 
 
 # --------------------------------------------------------------------------- similarity

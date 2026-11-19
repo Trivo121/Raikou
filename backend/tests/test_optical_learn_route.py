@@ -142,3 +142,38 @@ def test_a_refusal_still_wins_over_a_question_that_is_shaped_like_a_knowledge_qu
 
     assert io.inserts[-1]["mode"] == "optical_refusal"
     assert "reference_doc" not in json.dumps(events)
+
+
+# --------------------------------------------------------------------------
+# How to credit and cite the map: the same sources, numbered, from the run's record
+# --------------------------------------------------------------------------
+
+
+def test_a_question_about_citing_the_map_is_answered_from_the_citation_block_with_numbered_sources(io):
+    events = _ask("How do I cite this map?")
+
+    assert _types(events) == ["conversation", "status", "citations", "text", "done"]
+    assert events[1]["data"]["state"] == "optical_record"
+    text, streamed = events[3]["data"], events[2]["data"]
+    assert text.startswith("Put these lines on a figure or map made from this run:\n- Contains modified Copernicus Sentinel data 2026 [1]")
+    assert streamed == io.inserts[-1]["citations"] and io.inserts[-1]["mode"] == "optical_record_cite" and io.inserts[-1]["content"] == text
+    parsed = [EvidenceCitation.model_validate(c) for c in streamed]
+    assert {c.source_type for c in parsed} == {"reference_doc"} and len(parsed) == 7
+    assert {int(n) for n in re.findall(r"\[(\d+)\]", text)} == set(range(1, len(parsed) + 1))
+    assert io.reads == [] and io.llm_calls == []
+
+
+def test_a_citation_question_is_about_the_run_whatever_is_selected(io):
+    events = _ask("How do I cite this map?", POINT)
+
+    assert io.inserts[-1]["mode"] == "optical_record_cite" and io.reads == []
+    assert "At the spot you selected" not in events[3]["data"]
+
+
+def test_a_citation_question_needs_the_record_for_the_years_and_says_so_without_it(io):
+    io.record = None
+
+    events = _ask("How do I cite this map?")
+
+    assert events[1]["data"]["state"] == "empty" and io.inserts[-1]["mode"] == "optical_insufficient"
+    assert "reference_doc" not in json.dumps(events) and io.llm_calls == []

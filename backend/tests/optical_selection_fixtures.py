@@ -43,7 +43,7 @@ def record(*, two_dates: bool = True) -> dict:
         "stats": stats,
         "agreement": {"classes": NAMES, "matrix_km2": matrix},
         "model": {
-            "name": "Raikou OlmoEarth India LULC (5 classes)", "version": "0.1.0",
+            "name": "Raikou OlmoEarth India LULC (5 classes)", "version": "0.1.0", "base_model": "allenai/OlmoEarth-v1_2-Base",
             "single_date": {"agreement_overall": 0.8592, "mean_iou": 0.6385, "macro_f1": 0.7384},
         },
         "artifacts": {"lulc": "11111111-1111-4111-8111-111111111111", "true_color": "22222222-2222-4222-8222-222222222222"},
