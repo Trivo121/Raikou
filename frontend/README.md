@@ -41,8 +41,6 @@ src/
   store/, hooks/, utils/, styles/
 ```
 
-`preview-m7.html` and `src/preview-m7.jsx` are a local preview harness for the Copernicus search panel; they are not part of the app build's routes.
-
 ## Deployment
 
 [`vercel.json`](vercel.json) builds `dist/` and rewrites `/api/*`, `/healthz` and `/readyz` to the backend. See [docs/deployment.md](../docs/deployment.md).
