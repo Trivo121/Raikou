@@ -83,3 +83,6 @@ supabase/.temp/
 # come back.
 build/
 frontend/build/
+
+# Local tool runtime state (caches, logs, scratch) created on the dev laptop.
+.runtime/
