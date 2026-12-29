@@ -840,7 +840,7 @@ export default function SceneUploadPanel({ projectId, scene, userId, defaultOpen
 
   return (
     <section className="mt-3">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-[#101014] px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#111114] px-5 py-4">
         <div className="min-w-0">
           <p className="text-sm font-medium text-white">Source data</p>
           <p className="mt-1 text-xs text-zinc-500">{supportedInputDescription()}</p>
@@ -849,14 +849,14 @@ export default function SceneUploadPanel({ projectId, scene, userId, defaultOpen
           type="button"
           onClick={() => setIsOpen((open) => !open)}
           disabled={isBusy}
-          className="inline-flex items-center gap-2 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm font-medium text-white transition hover:border-zinc-500 disabled:cursor-not-allowed disabled:opacity-50"
+          className="inline-flex items-center gap-2 rounded-lg border border-white/[0.1] bg-white/[0.04] px-3 py-2 text-xs font-semibold text-zinc-200 transition hover:bg-white/[0.08] hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
         >
           <FileUp size={15} /> {isOpen ? 'Hide upload' : 'Upload input'}
         </button>
       </div>
 
       {isOpen && (
-        <div className="mt-3 rounded-xl border border-zinc-700 bg-[#111114] p-4">
+        <div className="mt-3 rounded-xl border border-white/[0.08] bg-[#111114] p-5">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <h3 className="text-sm font-medium text-white">Add source files</h3>
@@ -874,12 +874,12 @@ export default function SceneUploadPanel({ projectId, scene, userId, defaultOpen
           </div>
 
           {entries.length > 0 && (
-            <div className="mt-4 overflow-hidden rounded-lg border border-zinc-800">
-              <ul className="divide-y divide-zinc-800">
+            <div className="mt-4 overflow-hidden rounded-lg border border-white/[0.08]">
+              <ul className="divide-y divide-white/[0.06]">
                 {entries.map((entry) => {
                   const progress = uploadProgress?.files?.find((file) => file.filename === entry.filename);
                   return (
-                    <li key={entry.filename} className="bg-zinc-950/40 px-3 py-2.5">
+                    <li key={entry.filename} className="bg-black/15 px-3 py-2.5">
                       <div className="flex items-center justify-between gap-3 text-xs">
                         <span className="min-w-0 truncate font-medium text-zinc-200">{entry.filename}</span>
                         <span className="shrink-0 text-zinc-500">{formatBytes(entry.file.size)}</span>
@@ -887,7 +887,7 @@ export default function SceneUploadPanel({ projectId, scene, userId, defaultOpen
                       {progress && (
                         <div className="mt-2">
                           <div className="mb-1 flex justify-between text-[11px] text-zinc-500"><span>{formatBytes(progress.loaded_bytes)} / {formatBytes(progress.total_bytes)}</span><span>{percent(progress.loaded_bytes, progress.total_bytes)}%</span></div>
-                          <div className="h-1 overflow-hidden rounded-full bg-zinc-800"><div className="h-full rounded-full bg-[#0088ff]" style={{ width: `${percent(progress.loaded_bytes, progress.total_bytes)}%` }} /></div>
+                          <div className="h-1 overflow-hidden rounded-full bg-white/[0.08]"><div className="h-full rounded-full bg-sky-500" style={{ width: `${percent(progress.loaded_bytes, progress.total_bytes)}%` }} /></div>
                         </div>
                       )}
                     </li>
@@ -898,16 +898,16 @@ export default function SceneUploadPanel({ projectId, scene, userId, defaultOpen
           )}
 
           {validationErrors.length > 0 && (
-            <div className="mt-4 rounded-lg border border-amber-900/60 bg-amber-950/20 p-3 text-xs leading-5 text-amber-100">
+            <div className="mt-4 rounded-lg border border-amber-400/25 bg-amber-400/[0.07] p-3 text-xs leading-5 text-amber-100">
               <div className="mb-1 flex items-center gap-2 font-medium"><CircleAlert size={14} /> Fix these files before uploading</div>
               <ul className="list-disc space-y-1 pl-5">{validationErrors.map((message) => <li key={message}>{message}</li>)}</ul>
             </div>
           )}
-          {error && <div className="mt-4 rounded-lg border border-red-900/60 bg-red-950/20 p-3 text-xs leading-5 text-red-200">{error}</div>}
+          {error && <div className="mt-4 rounded-lg border border-red-500/25 bg-red-500/10 p-3 text-xs leading-5 text-red-200">{error}</div>}
 
           {statusText && (
-            <div className="mt-4 rounded-lg border border-[#0088ff]/20 bg-[#0088ff]/5 p-3">
-              <div className="flex items-center gap-2 text-xs font-medium text-[#a5d5ff]">
+            <div className="mt-4 rounded-lg border border-sky-400/20 bg-sky-400/[0.05] p-3">
+              <div className="flex items-center gap-2 text-xs font-medium text-sky-200">
                 {isBusy && !['initiation_recovery_needed', 'reconciliation_action_required'].includes(phase) && <LoaderCircle size={14} className="animate-spin" />} {statusText}{phaseDetail ? `: ${phaseDetail}` : ''}
               </div>
               {isHashingFullFile && checksumProgress?.totalBytes > 0 && (
@@ -916,7 +916,7 @@ export default function SceneUploadPanel({ projectId, scene, userId, defaultOpen
               {isUploading && uploadProgress && (
                 <div className="mt-2">
                   <div className="mb-1 flex justify-between text-[11px] text-zinc-400"><span>{formatBytes(uploadProgress.loaded_bytes)} / {formatBytes(uploadProgress.total_bytes)}</span><span>{percent(uploadProgress.loaded_bytes, uploadProgress.total_bytes)}%</span></div>
-                  <div className="h-1.5 overflow-hidden rounded-full bg-zinc-800"><div className="h-full rounded-full bg-[#0088ff] transition-[width] duration-150" style={{ width: `${percent(uploadProgress.loaded_bytes, uploadProgress.total_bytes)}%` }} /></div>
+                  <div className="h-1.5 overflow-hidden rounded-full bg-white/[0.08]"><div className="h-full rounded-full bg-sky-500 transition-[width] duration-150" style={{ width: `${percent(uploadProgress.loaded_bytes, uploadProgress.total_bytes)}%` }} /></div>
                 </div>
               )}
             </div>
@@ -940,7 +940,7 @@ export default function SceneUploadPanel({ projectId, scene, userId, defaultOpen
                   <button type="button" onClick={cancelUpload} className="rounded-lg border border-red-800/70 bg-red-950/30 px-3 py-2 text-xs font-semibold text-red-200 hover:bg-red-950/60">Cancel upload</button>
                 )
               ) : (
-                <button type="button" onClick={startUpload} disabled={entries.length === 0 || validationErrors.length > 0} className="inline-flex items-center gap-2 rounded-lg bg-[#0088ff] px-3 py-2 text-xs font-semibold text-white transition hover:bg-[#007cdb] disabled:cursor-not-allowed disabled:opacity-50"><ShieldCheck size={14} /> Start secure upload</button>
+                <button type="button" onClick={startUpload} disabled={entries.length === 0 || validationErrors.length > 0} className="inline-flex items-center gap-2 rounded-lg bg-sky-500 px-3 py-2 text-xs font-semibold text-white transition hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-50"><ShieldCheck size={14} /> Start secure upload</button>
               )}
             </div>
           </div>
@@ -948,7 +948,7 @@ export default function SceneUploadPanel({ projectId, scene, userId, defaultOpen
       )}
 
       {sourceArtifacts.length > 0 && (
-        <div className="mt-3 rounded-lg border border-zinc-800 bg-zinc-950/30 px-3 py-2.5 text-xs text-zinc-400">
+        <div className="mt-3 rounded-lg border border-white/[0.08] bg-black/15 px-3 py-2.5 text-xs text-zinc-400">
           <p className="font-medium text-zinc-300">Durable source artifacts</p>
           <ul className="mt-1 space-y-1">
             {sourceArtifacts.map((artifact) => (

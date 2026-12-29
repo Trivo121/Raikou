@@ -1,6 +1,6 @@
 import { Suspense, lazy } from 'react';
 import { Navigate, Route, Routes, useParams } from 'react-router-dom';
-import { ProtectedRoute, PublicOnlyRoute } from './components/ProtectedRoute';
+import { ProtectedRoute, PublicOnlyRoute, RouteLoading } from './components/ProtectedRoute';
 import Landing from './pages/Landing';
 import Login from './pages/Login';
 import Dashboard from './pages/Dashboard';
@@ -12,7 +12,7 @@ const OpticalPage = lazy(() => import('./pages/OpticalPage'));
 function OpticalRoute() {
   return (
     <ProtectedRoute>
-      <Suspense fallback={<div className="min-h-screen bg-[#09090b]" />}>
+      <Suspense fallback={<RouteLoading />}>
         <OpticalPage />
       </Suspense>
     </ProtectedRoute>

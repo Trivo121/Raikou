@@ -6,6 +6,7 @@ import {
   ShieldCheck, X,
 } from 'lucide-react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { usePageTitle } from '../hooks/usePageTitle';
 import { isOpticalProject } from '../utils/projects';
 import { useAuth } from '../auth/AuthProvider';
 import JobStatusCard, { isTerminalJobStatus } from '../components/JobStatusCard';
@@ -66,10 +67,21 @@ function statusTone(status) {
   const normalized = String(status || '').toLowerCase();
   if (normalized === 'ready') return 'border-emerald-500/25 bg-emerald-500/10 text-emerald-300';
   if (normalized === 'failed') return 'border-red-500/25 bg-red-500/10 text-red-300';
-  if (normalized === 'cancelled') return 'border-zinc-600 bg-zinc-800 text-zinc-300';
+  if (normalized === 'cancelled' || normalized === 'draft' || !normalized) return 'border-white/[0.12] bg-white/[0.05] text-zinc-300';
   if (normalized === 'queued' || normalized === 'uploading' || normalized === 'uploaded') return 'border-amber-500/25 bg-amber-500/10 text-amber-200';
   if (normalized === 'deleting') return 'border-red-500/25 bg-red-500/10 text-red-200';
   return 'border-sky-500/25 bg-sky-500/10 text-sky-200';
+}
+
+// The line under a scene's name in the list: what is happening to it, or what it is waiting for.
+function sceneCaption(item) {
+  if (item.active_job) return `${readable(item.active_job.stage)} · ${item.active_job.progress}%`;
+  if (item.evidence_status === 'ready') return 'Evidence ready';
+  const status = String(item.scene.status || 'draft').toLowerCase();
+  if (status === 'failed') return 'Processing failed';
+  if (status === 'cancelled') return 'Processing stopped';
+  if (status === 'draft') return 'No source file yet';
+  return 'Awaiting processing';
 }
 
 function StatusPill({ status }) {
@@ -79,7 +91,7 @@ function StatusPill({ status }) {
 function WorkspaceMessage({ title, detail, action, icon: Icon = Info }) {
   return (
     <section className="flex min-h-[220px] flex-col items-center justify-center rounded-xl border border-white/[0.08] bg-[#111114] p-8 text-center">
-      <span className="mb-4 grid h-10 w-10 place-items-center rounded-xl border border-white/[0.08] bg-white/[0.03] text-zinc-500"><Icon size={18} /></span>
+      <span className="mb-4 grid h-10 w-10 place-items-center rounded-xl border border-white/[0.08] bg-white/[0.03] text-zinc-500"><Icon size={18} className={Icon === LoaderCircle ? 'animate-spin' : ''} /></span>
       <h2 className="text-sm font-semibold text-zinc-100">{title}</h2>
       {detail && <p className="mt-2 max-w-md text-sm leading-6 text-zinc-500">{detail}</p>}
       {action && <button type="button" onClick={action} className="mt-5 rounded-lg border border-sky-400/25 bg-sky-400/10 px-3 py-2 text-xs font-semibold text-sky-200 transition hover:bg-sky-400/20">Try again</button>}
@@ -132,6 +144,7 @@ export default function ProjectWorkspace() {
   });
 
   const workspace = projectQuery.data;
+  usePageTitle(workspace?.project?.name || 'Project');
   const resolvedSceneId = location.sceneId || workspace?.scenes?.[0]?.scene?.id || null;
   const selectedSummary = useMemo(
     () => (workspace?.scenes || []).find((item) => item.scene?.id === resolvedSceneId) || null,
@@ -226,7 +239,7 @@ export default function ProjectWorkspace() {
     previewArtifact.mutate(patchQuery.data.preview_artifact);
   }, [location.patchId, patchQuery.data, preview?.artifact?.id, previewArtifact, projectId, resolvedSceneId, openedPatchId]);
 
-  if (projectQuery.isPending) return <WorkspaceState title="Loading workspace..." />;
+  if (projectQuery.isPending) return <WorkspaceState title="Loading workspace…" isLoading />;
   if (projectQuery.isError) {
     return <WorkspaceState title="Project unavailable" detail={projectQuery.error.message} action={() => navigate('/dashboard')} />;
   }
@@ -261,7 +274,7 @@ export default function ProjectWorkspace() {
             </div>
           </div>
           <div className="hidden text-right sm:block">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-sky-300">Private SAR workspace</p>
+            <p className="text-xs font-medium text-zinc-300">Private SAR workspace</p>
             <p className="mt-0.5 text-xs text-zinc-500">{workspace?.counts?.total || 0} scene{workspace?.counts?.total === 1 ? '' : 's'}</p>
           </div>
         </div>
@@ -342,7 +355,7 @@ export default function ProjectWorkspace() {
             </fieldset>
 
             {createScene.error && <p className="mt-3 text-xs text-red-300">{createScene.error.message}</p>}
-            <div className="mt-5 flex justify-end gap-2"><button type="button" onClick={() => setIsAddingScene(false)} className="rounded-lg px-3 py-2 text-xs font-semibold text-zinc-400 hover:bg-white/[0.05] hover:text-white">Cancel</button><button type="submit" disabled={!sceneName.trim() || createScene.isPending} className="rounded-lg bg-sky-500 px-3 py-2 text-xs font-semibold text-white transition hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-45">{createScene.isPending ? 'Adding...' : 'Add scene'}</button></div>
+            <div className="mt-5 flex justify-end gap-2"><button type="button" onClick={() => setIsAddingScene(false)} className="rounded-lg px-3 py-2 text-xs font-semibold text-zinc-400 hover:bg-white/[0.05] hover:text-white">Cancel</button><button type="submit" disabled={!sceneName.trim() || createScene.isPending} className="rounded-lg bg-sky-500 px-3 py-2 text-xs font-semibold text-white transition hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-45">{createScene.isPending ? 'Adding…' : 'Add scene'}</button></div>
           </form>
         </div>
       )}
@@ -412,7 +425,7 @@ function ScenesPanel({ api, counts, scenes, selectedSceneId, selectedScene, isSc
       <aside className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#111114] xl:sticky xl:top-24 xl:max-h-[calc(100vh-8rem)] xl:overflow-y-auto">
         <div className="flex items-center justify-between border-b border-white/[0.07] px-4 py-3"><h2 className="text-sm font-semibold text-white">Scenes</h2><button type="button" onClick={onAddScene} className="inline-flex items-center gap-1.5 rounded-lg border border-sky-400/25 bg-sky-400/10 px-2.5 py-1.5 text-xs font-semibold text-sky-200 transition hover:bg-sky-400/20"><Plus size={14} /> Add</button></div>
         <div className="border-b border-white/[0.07]"><SceneCounts counts={counts} /></div>
-        {scenes.length === 0 ? <div className="p-7 text-center"><FileImage className="mx-auto text-zinc-600" size={23} /><p className="mt-3 text-sm font-medium text-zinc-300">No scenes yet</p><button type="button" onClick={onAddScene} className="mt-3 text-xs font-semibold text-sky-300 hover:text-sky-200">Add your first scene</button></div> : <ul className="divide-y divide-white/[0.06]">{scenes.map((item) => <li key={item.scene.id}><button type="button" onClick={() => onSelectScene(item.scene.id)} className={`w-full px-4 py-3.5 text-left transition ${selectedSceneId === item.scene.id ? 'bg-sky-400/[0.08] shadow-[inset_2px_0_0_#38bdf8]' : 'hover:bg-white/[0.03]'}`}><div className="flex items-start justify-between gap-3"><p className="min-w-0 truncate text-sm font-medium text-zinc-200">{item.scene.name}</p><StatusPill status={item.scene.status} /></div><p className="mt-1.5 truncate text-xs text-zinc-600">{item.active_job ? `${readable(item.active_job.stage)} · ${item.active_job.progress}%` : (item.evidence_status === 'ready' ? 'Evidence ready' : 'Awaiting processing')}</p></button></li>)}</ul>}
+        {scenes.length === 0 ? <div className="p-7 text-center"><FileImage className="mx-auto text-zinc-600" size={23} /><p className="mt-3 text-sm font-medium text-zinc-300">No scenes yet</p><button type="button" onClick={onAddScene} className="mt-3 text-xs font-semibold text-sky-300 hover:text-sky-200">Add your first scene</button></div> : <ul className="divide-y divide-white/[0.06]">{scenes.map((item) => <li key={item.scene.id}><button type="button" onClick={() => onSelectScene(item.scene.id)} className={`w-full px-4 py-3.5 text-left transition ${selectedSceneId === item.scene.id ? 'bg-sky-400/[0.08] shadow-[inset_2px_0_0_theme(colors.sky.400)]' : 'hover:bg-white/[0.03]'}`}><div className="flex items-start justify-between gap-3"><p className="min-w-0 truncate text-sm font-medium text-zinc-200">{item.scene.name}</p><StatusPill status={item.scene.status} /></div><p className="mt-1.5 truncate text-xs text-zinc-500 first-letter:uppercase">{sceneCaption(item)}</p></button></li>)}</ul>}
       </aside>
       <div className="min-w-0">{isSceneLoading && <WorkspaceMessage title="Loading scene details" detail="Loading this scene..." icon={LoaderCircle} />}{sceneError && <WorkspaceMessage title="Scene unavailable" detail={sceneError.message} icon={AlertTriangle} />}{!isSceneLoading && !sceneError && !selectedScene && <WorkspaceMessage title="Select a scene" detail="Pick a scene to see its imagery, progress and evidence." icon={Layers3} />}{selectedScene && <SceneDetailPanel api={api} onAskAboutScene={onAskAboutScene} sceneDetail={selectedScene} events={events} onOpenPreview={onOpenPreview} onOpenPatch={onOpenPatch} onCancelJob={onCancelJob} onRetry={onRetry} actionPending={actionPending} actionError={actionError} userId={userId} projectId={projectId} sourceMode={sourceMode} copernicusEnabled={copernicusEnabled} onUseUpload={onUseUpload} onUseCopernicus={onUseCopernicus} onUploadStateChange={onUploadStateChange} />}</div>
     </section>
@@ -628,4 +641,4 @@ function EvidenceCard({ section, overview, onOpenPreview }) {
 
 function PreviewDialog({ artifact, grant, onClose }) { return <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/80 p-4" role="dialog" aria-modal="true" aria-labelledby="preview-title"><div className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-white/[0.12] bg-[#111114] shadow-2xl"><div className="flex items-center justify-between border-b border-white/[0.08] px-4 py-3"><div className="min-w-0"><h2 id="preview-title" className="truncate text-sm font-semibold capitalize text-white">{readable(artifact.kind)} preview</h2><p className="mt-0.5 text-xs text-zinc-500">Private link expires {formatDate(grant.expires_at, true)}</p></div><button type="button" onClick={onClose} className="rounded-lg p-2 text-zinc-500 hover:bg-white/[0.06] hover:text-white" aria-label="Close preview"><X size={17} /></button></div><div className="min-h-0 overflow-auto bg-black p-3"><img src={grant.url} alt={`${readable(artifact.kind)} preview`} referrerPolicy="no-referrer" className="mx-auto max-h-[75vh] max-w-full object-contain" /></div></div></div>; }
 
-function WorkspaceState({ title, detail, action }) { return <main className="grid min-h-screen place-items-center bg-[#09090b] p-6 text-center"><section><h1 className="text-lg font-semibold text-white">{title}</h1>{detail && <p className="mt-2 text-sm text-zinc-500">{detail}</p>}{action && <button type="button" onClick={action} className="mt-5 text-sm font-semibold text-sky-300 hover:text-sky-200">Return to dashboard</button>}</section></main>; }
+function WorkspaceState({ title, detail, action, isLoading = false }) { return <main className="grid min-h-screen place-items-center bg-[#09090b] p-6 text-center"><section>{isLoading && <LoaderCircle size={20} className="mx-auto mb-4 animate-spin text-sky-400" />}<h1 className="text-lg font-semibold text-white">{title}</h1>{detail && <p className="mt-2 text-sm text-zinc-500">{detail}</p>}{action && <button type="button" onClick={action} className="mt-5 text-sm font-semibold text-sky-300 hover:text-sky-200">Return to dashboard</button>}</section></main>; }

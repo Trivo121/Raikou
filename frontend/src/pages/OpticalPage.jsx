@@ -29,6 +29,7 @@ import AoiMapPicker from '../components/AoiMapPicker';
 import CiteMap from '../components/CiteMap';
 import GroundedChatPanel from '../components/GroundedChatPanel';
 import { ASK_ID, SUGGESTIONS, areaSelection, pointSelection } from '../components/opticalChat';
+import { usePageTitle } from '../hooks/usePageTitle';
 import { createClientRequestId } from '../utils/helpers';
 import { isOpticalProject } from '../utils/projects';
 
@@ -72,7 +73,7 @@ const CHAT_COPY = {
   eyebrow: 'Ask this map',
   title: 'Questions about this land-cover run',
   description: 'Answers are composed in code from this run’s record and, when you have a spot or an outline selected on the map, from what its stored layers say there. Questions about objects, ownership or security are declined.',
-  placeholder: 'Ask how much forest there is, how it compares with WorldCover 2021, or how far to trust it. Select a spot or outline on the map to ask about it. (Enter to send)',
+  placeholder: 'Ask how much forest there is, how it compares with WorldCover 2021, or how far to trust it. Select a spot or outline on the map to ask about it.',
   emptyTitle: 'Ask about this map',
   emptyText: 'Every number in an answer comes from this run’s record or its stored layers, numbered to the source it was read from, and it says so when they cannot answer.',
 };
@@ -1302,7 +1303,7 @@ function RunsList({ runs, isLoading, error, selectedId, onSelect, onNew }) {
                 <StatusChip status={run.status} />
               </div>
               <p className="mt-1 text-[11px] text-zinc-500">
-                {run.mode === 'seasonal_stack' ? 'Seasonal' : 'Single date'} · {(run.dates || []).join(', ') || 'pending'}
+                {run.mode === 'seasonal_stack' ? 'Seasonal' : 'Single date'} · {(run.dates || []).map(formatDay).join(', ') || 'pending'}
               </p>
             </button>
           </li>
@@ -1346,6 +1347,7 @@ export default function OpticalPage() {
   });
   const providers = providersQuery.data;
   const runs = runsQuery.data || [];
+  usePageTitle(runs.find((run) => run.scene_id === sceneId)?.name || projectQuery.data?.name || 'Optical land cover');
 
   const openRun = (id) => navigate(`${id ? `/optical/${id}` : '/optical'}${projectId ? `?project=${projectId}` : ''}`);
 
@@ -1353,11 +1355,11 @@ export default function OpticalPage() {
   if (projectId && projectQuery.data && !isOpticalProject(projectQuery.data)) return <Navigate to={`/projects/${projectId}`} replace />;
 
   return (
-    <div className="min-h-screen bg-[#09090b] font-['Inter'] text-[13px] text-zinc-400 selection:bg-[#0088ff]/30">
+    <div className="min-h-screen bg-[#09090b] font-['Inter'] text-[13px] text-zinc-400 selection:bg-sky-500/30">
       <header className="sticky top-0 z-10 border-b border-white/[0.06] bg-[#09090b]/85 backdrop-blur-md">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-5 py-3.5">
           <div className="flex min-w-0 items-center gap-3">
-            <Link to="/dashboard" className="grid h-8 w-8 place-items-center rounded-lg border border-white/[0.08] text-zinc-400 hover:text-white" aria-label="Back to projects">
+            <Link to="/dashboard" className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-white/[0.08] text-zinc-400 transition hover:border-white/[0.16] hover:text-white" aria-label="Back to projects">
               <ArrowLeft size={15} />
             </Link>
             <div className="min-w-0">

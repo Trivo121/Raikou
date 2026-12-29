@@ -907,7 +907,9 @@ export default function AoiMapPicker({
               ? 'Click a spot on the map.'
               : value
                 ? 'Drag a corner to adjust, or type exact edges below.'
-                : 'Draw an area to search.'}
+                : drawable
+                  ? 'Draw an area to search.'
+                  : 'Pick a layer to show on the map.'}
         </p>
         <div className="flex flex-wrap items-center gap-1.5">
           <div className="mr-1 inline-flex items-center gap-1 rounded-md border border-white/[0.1] p-0.5" role="group" aria-label="Basemap">

@@ -1,5 +1,6 @@
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../auth/AuthProvider';
+import Brand from './Brand';
 
 export function ProtectedRoute({ children }) {
   const { loading, user, configurationError } = useAuth();
@@ -22,10 +23,11 @@ export function PublicOnlyRoute({ children }) {
   return children;
 }
 
-function RouteLoading() {
+export function RouteLoading() {
   return (
-    <main className="min-h-screen grid place-items-center bg-[#09090b] text-zinc-400">
-      Loading Raikou…
+    <main role="status" className="grid min-h-screen place-items-center bg-[#09090b]">
+      <span className="animate-pulse"><Brand /></span>
+      <span className="sr-only">Loading</span>
     </main>
   );
 }

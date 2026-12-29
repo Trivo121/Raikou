@@ -4,7 +4,7 @@ import {
   Archive,
   ChevronDown,
   FolderPlus,
-  Grid,
+  LayoutGrid,
   LogOut,
   Plus,
   Radar,
@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useApi, useAuth } from '../auth/AuthProvider';
+import { usePageTitle } from '../hooks/usePageTitle';
 import { OPTICAL_DESCRIPTION, isOpticalProject, projectPath } from '../utils/projects';
 
 /* ─── Helpers (unchanged) ──────────────────────────────────────────────────── */
@@ -31,12 +32,25 @@ function projectName(project) {
   return project.name || project.title || 'Untitled project';
 }
 
+function plural(count, noun) {
+  return `${count} ${noun}${count === 1 ? '' : 's'}`;
+}
+
+function timeOf(project) {
+  return new Date(project.updated_at || project.created_at || 0).valueOf() || 0;
+}
+
+const SORTS = [
+  { id: 'recent', label: 'Last updated', compare: (a, b) => timeOf(b) - timeOf(a) },
+  { id: 'name', label: 'Name', compare: (a, b) => projectName(a).localeCompare(projectName(b), undefined, { numeric: true }) },
+];
+
 // What a new project is for. Chosen after naming it, with no default.
 const IMAGERY_KINDS = [
   {
     id: 'sar',
     icon: Radar,
-    iconClass: 'text-[#53b1ff]',
+    iconClass: 'text-sky-400',
     title: 'SAR imagery',
     detail: 'Sentinel-1 radar scenes. Upload or fetch scenes, then ask what is in them.',
   },
@@ -51,43 +65,66 @@ const IMAGERY_KINDS = [
 
 /* ─── Project Card ─────────────────────────────────────────────────────────── */
 
+const MOSAIC = [
+  '#34d399', '#34d399', '#a3a380', '#a3a380', '#34d399', '#60a5fa',
+  '#34d399', '#a3a380', '#a3a380', '#c08457', '#60a5fa', '#60a5fa',
+  '#a3a380', '#a3a380', '#c08457', '#c08457', '#a3a380', '#60a5fa',
+  '#a3a380', '#34d399', '#34d399', '#a3a380', '#a3a380', '#34d399',
+];
+
+// Which kind of imagery the project holds, as a picture: a radar scope or a class
+// grid. It is the same for every project of a kind and shows none of its data.
+function ImageryMotif({ optical }) {
+  return (
+    <svg viewBox="0 0 160 120" aria-hidden="true" className="h-full w-full opacity-60 transition-opacity duration-300 group-hover:opacity-100">
+      {optical ? (
+        <g opacity="0.5">
+          {MOSAIC.map((fill, index) => (
+            <rect key={index} x={47 + (index % 6) * 11} y={38 + Math.floor(index / 6) * 11} width="10" height="10" rx="1.5" fill={fill} fillOpacity="0.6" />
+          ))}
+        </g>
+      ) : (
+        <g fill="none" stroke="#38a5ff">
+          {[10, 20, 30].map((r) => <circle key={r} cx="80" cy="60" r={r} strokeOpacity={0.5 - r / 100} />)}
+          <path d="M80 60 L80 30 A30 30 0 0 1 106 45 Z" fill="#38a5ff" fillOpacity="0.14" stroke="none" />
+          <path d="M80 60 L106 45" strokeOpacity="0.6" />
+          <circle cx="80" cy="60" r="1.5" fill="#38a5ff" stroke="none" />
+        </g>
+      )}
+    </svg>
+  );
+}
+
 function ProjectCard({ project, onClick }) {
   const optical = isOpticalProject(project);
   return (
     <button type="button" onClick={onClick} className="group flex flex-col text-left w-full">
       {/* Thumbnail */}
-      <div className="relative w-full aspect-[4/3] mb-3 rounded-xl overflow-hidden border border-white/[0.07] bg-[#111114] transition-all duration-200 group-hover:border-white/[0.14] group-hover:bg-[#141418]">
+      <div className="relative w-full aspect-[4/3] mb-3 rounded-xl overflow-hidden border border-white/[0.08] bg-[#111114] transition duration-200 group-hover:-translate-y-0.5 group-hover:border-white/[0.18] group-hover:bg-[#141418] group-hover:shadow-[0_10px_28px_rgba(0,0,0,0.4)]">
         {/* Dot-grid texture */}
         <div className="absolute inset-0 bg-[radial-gradient(circle,#ffffff_1px,transparent_1px)] [background-size:18px_18px] opacity-[0.03]" />
         {/* Hover tint */}
-        <div className="absolute inset-0 bg-gradient-to-br from-[#0088ff]/[0.06] via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
-        {/* Document glyph */}
-        <div className="absolute inset-0 flex items-center justify-center">
-          <div className="flex flex-col w-9 h-12 rounded-[5px] border border-zinc-700/60 overflow-hidden transition-colors duration-200 group-hover:border-zinc-600/60">
-            <span className="flex-1 border-b border-zinc-700/60 bg-zinc-700/40 group-hover:bg-zinc-600/40 transition-colors" />
-            <span className="flex-1 border-b border-zinc-700/60 bg-zinc-700/60 group-hover:bg-zinc-600/60 transition-colors" />
-            <span className="flex-1 bg-zinc-700/80 group-hover:bg-zinc-600/80 transition-colors" />
-          </div>
-        </div>
+        <div className="absolute inset-0 bg-gradient-to-br from-sky-500/[0.06] via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
+        <div className="absolute inset-0"><ImageryMotif optical={optical} /></div>
         {/* Imagery type badge */}
         <div className="absolute top-2.5 left-2.5">
-          <span className={`text-[9px] font-bold uppercase tracking-widest bg-[#09090b]/80 border border-white/[0.07] rounded-md px-1.5 py-0.5 ${optical ? 'text-emerald-400/80' : 'text-[#53b1ff]'}`}>
+          <span className={`rounded-md border border-white/[0.08] bg-[#09090b]/80 px-1.5 py-0.5 text-[10px] font-semibold ${optical ? 'text-emerald-300' : 'text-sky-300'}`}>
             {optical ? 'Optical' : 'SAR'}
           </span>
         </div>
         {/* Scene count badge */}
         <div className="absolute top-2.5 right-2.5">
-          <span className="text-[9px] font-bold uppercase tracking-widest text-zinc-500 bg-[#09090b]/80 border border-white/[0.07] rounded-md px-1.5 py-0.5">
-            {Number(project.scene_count || 0)} {optical ? 'runs' : 'scenes'}
+          <span className="rounded-md border border-white/[0.08] bg-[#09090b]/80 px-1.5 py-0.5 text-[10px] font-medium text-zinc-400">
+            {plural(Number(project.scene_count || 0), optical ? 'run' : 'scene')}
           </span>
         </div>
       </div>
       {/* Meta */}
       <div className="px-0.5">
-        <h2 className="text-[13px] font-medium text-zinc-300 truncate leading-snug group-hover:text-white transition-colors duration-150">
+        <h2 title={projectName(project)} className="truncate font-sans text-[13px] font-medium leading-snug text-zinc-200 transition-colors duration-150 group-hover:text-white">
           {projectName(project)}
         </h2>
-        <span className="mt-0.5 block text-[11px] text-zinc-600">
+        <span className="mt-0.5 block text-[11px] text-zinc-500">
           {formatDate(project.updated_at || project.created_at)}
         </span>
       </div>
@@ -95,10 +132,28 @@ function ProjectCard({ project, onClick }) {
   );
 }
 
+// Holds the grid's place while projects load, so the page does not jump when they arrive.
+function ProjectSkeletons() {
+  return (
+    <div role="status" className={PROJECT_GRID}>
+      <span className="sr-only">Loading projects</span>
+      {[0, 1, 2, 3, 4].map((index) => (
+        <div key={index} aria-hidden="true" className="animate-pulse">
+          <div className="mb-3 aspect-[4/3] rounded-xl border border-white/[0.06] bg-[#111114]" />
+          <div className="h-3 w-2/3 rounded bg-white/[0.07]" />
+          <div className="mt-2 h-2.5 w-1/3 rounded bg-white/[0.05]" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 /* ─── Dashboard ────────────────────────────────────────────────────────────── */
 
+const PROJECT_GRID = 'grid grid-cols-2 gap-x-4 gap-y-6 sm:gap-x-5 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5';
+
 const NAV_ITEMS = [
-  { id: 'All', icon: Grid, label: 'All Projects' },
+  { id: 'All', icon: LayoutGrid, label: 'All projects' },
   { id: 'Archive', icon: Archive, label: 'Archive' },
 ];
 
@@ -111,10 +166,13 @@ export default function Dashboard() {
 
   const [activeTab, setActiveTab] = useState('All');
   const [searchTerm, setSearchTerm] = useState('');
+  const [sortId, setSortId] = useState(SORTS[0].id);
   const [isCreating, setIsCreating] = useState(false);
   const [newProjectName, setNewProjectName] = useState('');
   const [imageryKind, setImageryKind] = useState(null);
   const [copySuccess, setCopySuccess] = useState(false);
+
+  usePageTitle('Projects');
 
   const projectsQuery = useQuery({
     queryKey: ['projects', user?.id],
@@ -136,10 +194,11 @@ export default function Dashboard() {
   const visibleProjects = useMemo(() => {
     if (activeTab === 'Archive') return [];
     const normalizedSearch = searchTerm.trim().toLocaleLowerCase();
-    const projects = projectsQuery.data || [];
-    if (!normalizedSearch) return projects;
-    return projects.filter((p) => projectName(p).toLocaleLowerCase().includes(normalizedSearch));
-  }, [activeTab, projectsQuery.data, searchTerm]);
+    const { compare } = SORTS.find((sort) => sort.id === sortId);
+    return (projectsQuery.data || [])
+      .filter((p) => projectName(p).toLocaleLowerCase().includes(normalizedSearch))
+      .sort(compare);
+  }, [activeTab, projectsQuery.data, searchTerm, sortId]);
 
   const displayName = user?.user_metadata?.full_name || user?.email?.split('@')[0] || 'My Workspace';
   const initials = displayName.slice(0, 1).toUpperCase();
@@ -170,49 +229,42 @@ export default function Dashboard() {
 
   /* ── Render ── */
   return (
-    <div className="flex min-h-screen bg-[#09090b] font-['Inter'] text-[13px] text-zinc-400 selection:bg-[#0088ff]/30">
+    <div className="flex min-h-screen bg-[#09090b] font-['Inter'] text-[13px] text-zinc-400 selection:bg-sky-500/30">
 
       {/* ── Sidebar ─────────────────────────────────────────────────────────── */}
-      <aside className="hidden md:flex h-screen w-64 shrink-0 flex-col border-r border-white/[0.06] bg-[#0c0c0f]">
+      <aside className="sticky top-0 hidden md:flex h-screen w-64 shrink-0 flex-col border-r border-white/[0.06] bg-[#0c0c0f]">
 
         {/* Workspace header */}
         <div className="px-4 pt-5 pb-3">
-          <button
-            type="button"
-            className="group w-full flex items-center gap-3 rounded-lg px-2.5 py-2 hover:bg-white/[0.05] transition-colors"
-          >
-            <div className="h-[22px] w-[22px] shrink-0 rounded-[5px] bg-[#0088ff] flex items-center justify-center text-[11px] font-bold text-white select-none">
+          <div className="flex w-full items-center gap-3 px-2.5 py-2">
+            <div className="h-[22px] w-[22px] shrink-0 rounded-[5px] bg-sky-500 flex items-center justify-center text-[11px] font-bold text-white select-none">
               {initials}
             </div>
             <span className="flex-1 min-w-0 text-[13px] font-medium text-zinc-200 truncate text-left">
-              {displayName.split(' ')[0]}&apos;s Workspace
+              {displayName.split(' ')[0]}&apos;s workspace
             </span>
-            <ChevronDown
-              size={13}
-              className="shrink-0 text-zinc-600 group-hover:text-zinc-400 transition-colors"
-            />
-          </button>
+          </div>
         </div>
 
         {/* Search */}
         <div className="px-4 pb-4">
           <label className="sr-only" htmlFor="sidebar-search">Search projects</label>
           <div className="relative">
-            <Search size={13} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-zinc-600" />
+            <Search size={13} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500" />
             <input
               id="sidebar-search"
               type="search"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Search…"
-              className="w-full rounded-lg border border-white/[0.07] bg-white/[0.04] py-[7px] pl-8 pr-3 text-[12px] text-zinc-300 outline-none placeholder:text-zinc-600 focus:border-zinc-600 focus:bg-white/[0.07] transition-all"
+              placeholder="Search projects"
+              className="w-full rounded-lg border border-white/[0.08] bg-white/[0.04] py-[7px] pl-8 pr-3 text-[12px] text-zinc-200 outline-none transition placeholder:text-zinc-500 focus:border-sky-400/60 focus:ring-2 focus:ring-sky-400/10"
             />
           </div>
         </div>
 
         {/* Nav */}
         <nav aria-label="Project views" className="flex-1 px-3">
-          <p className="mb-1.5 px-2.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-600">
+          <p className="mb-1.5 px-2.5 text-[11px] font-medium text-zinc-500">
             Projects
           </p>
 
@@ -224,23 +276,23 @@ export default function Dashboard() {
                 onClick={() => setActiveTab(id)}
                 className={`w-full flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12px] font-medium transition-all duration-150 ${activeTab === id
                     ? 'bg-white/[0.08] text-white'
-                    : 'text-zinc-500 hover:bg-white/[0.04] hover:text-zinc-300'
+                    : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200'
                   }`}
               >
-                <Icon size={14} className={activeTab === id ? 'text-[#0088ff]' : 'text-zinc-600'} />
+                <Icon size={14} className={activeTab === id ? 'text-sky-400' : 'text-zinc-500'} />
                 {label}
               </button>
             ))}
 
             <div className="my-1.5 h-px bg-white/[0.05]" />
 
-            <p className="mb-1 mt-2 px-2.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-600">
+            <p className="mb-1 mt-2 px-2.5 text-[11px] font-medium text-zinc-500">
               Tools
             </p>
             <button
               type="button"
               onClick={() => navigate('/optical')}
-              className="w-full flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12px] font-medium text-zinc-500 hover:bg-white/[0.04] hover:text-zinc-300 transition-all duration-150"
+              className="w-full flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12px] font-medium text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200 transition-all duration-150"
             >
               <Trees size={14} className="text-emerald-400/80" />
               Optical land cover
@@ -251,17 +303,17 @@ export default function Dashboard() {
             <button
               type="button"
               onClick={() => setIsCreating(true)}
-              className="w-full flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12px] font-medium text-zinc-600 hover:bg-white/[0.04] hover:text-zinc-400 transition-all duration-150"
+              className="w-full flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12px] font-medium text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200 transition-all duration-150"
             >
-              <Plus size={14} />
-              New Project…
+              <Plus size={14} className="text-zinc-500" />
+              New project
             </button>
           </div>
         </nav>
 
         {/* Footer */}
         <div className="border-t border-white/[0.06] px-4 py-4 flex items-center justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-2 text-[11px] text-zinc-600">
+          <div className="flex min-w-0 items-center gap-2 text-[11px] text-zinc-500">
             <Users size={13} className="shrink-0" />
             <span className="truncate">Private workspace</span>
           </div>
@@ -279,35 +331,44 @@ export default function Dashboard() {
       </aside>
 
       {/* ── Main ────────────────────────────────────────────────────────────── */}
-      <main className="flex min-w-0 flex-1 flex-col overflow-y-auto">
+      <main className="flex min-w-0 flex-1 flex-col">
 
         {/* Sticky page header */}
-        <header className="sticky top-0 z-10 flex items-center justify-between gap-4 border-b border-white/[0.06] bg-[#09090b]/80 px-8 py-[14px] backdrop-blur-md">
+        <header className="sticky top-0 z-10 flex items-center justify-between gap-4 border-b border-white/[0.06] bg-[#09090b]/85 px-5 py-[14px] backdrop-blur-md sm:px-8">
           <h1 className="text-[15px] font-semibold tracking-tight text-white select-none">
-            {activeTab === 'All' ? 'All Projects' : activeTab}
+            {activeTab === 'All' ? 'All projects' : activeTab}
+            {activeTab === 'All' && projectsQuery.isSuccess && visibleProjects.length > 0 && (
+              <span className="ml-2 font-sans text-[12px] font-normal tracking-normal text-zinc-500">{visibleProjects.length}</span>
+            )}
           </h1>
 
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] px-3 py-1.5 text-[12px] text-zinc-400 transition-all hover:border-white/[0.14] hover:text-zinc-300"
-            >
-              Last viewed by me <ChevronDown size={11} className="text-zinc-600" />
-            </button>
+            <div className="relative hidden sm:block">
+              <select
+                aria-label="Sort projects"
+                value={sortId}
+                onChange={(e) => setSortId(e.target.value)}
+                className="cursor-pointer appearance-none rounded-lg border border-white/[0.08] bg-[#09090b] py-1.5 pl-3 pr-7 text-[12px] text-zinc-400 outline-none transition hover:border-white/[0.16] hover:text-zinc-200 focus-visible:border-sky-400/60"
+              >
+                {SORTS.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+              </select>
+              <ChevronDown size={12} className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-500" />
+            </div>
 
             <button
               type="button"
               onClick={() => setIsCreating((v) => !v)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0088ff] px-3 py-1.5 text-[12px] font-semibold text-white transition-all hover:bg-[#0077ee] active:scale-[0.97]"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-sky-500 px-3 py-1.5 text-[12px] font-semibold text-white transition-all hover:bg-sky-400 active:scale-[0.97]"
             >
               <Plus size={14} />
-              New Project
+              New project
             </button>
 
             <button
               type="button"
               onClick={() => signOut()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-transparent px-3 py-1.5 text-[12px] font-medium text-red-400/70 transition-all hover:border-red-900/30 hover:bg-red-950/20 hover:text-red-400"
+              aria-label="Sign out"
+              className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] font-medium text-zinc-400 transition hover:bg-white/[0.05] hover:text-zinc-200"
             >
               <LogOut size={14} />
               <span className="hidden sm:inline">Sign out</span>
@@ -316,7 +377,29 @@ export default function Dashboard() {
         </header>
 
         {/* Page body */}
-        <div className="flex-1 p-8">
+        <div className="flex-1 p-5 sm:p-8">
+
+          {/* The sidebar is hidden on phones, so its search and tool link move here. */}
+          <div className="mb-6 flex gap-2 md:hidden">
+            <div className="relative min-w-0 flex-1">
+              <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500" />
+              <input
+                type="search"
+                aria-label="Search projects"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                placeholder="Search projects"
+                className="h-10 w-full rounded-lg border border-white/[0.08] bg-white/[0.04] pl-9 pr-3 text-[13px] text-zinc-200 outline-none transition placeholder:text-zinc-500 focus:border-sky-400/60 focus:ring-2 focus:ring-sky-400/10"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => navigate('/optical')}
+              className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.08] px-3 text-[12px] font-medium text-zinc-300 transition hover:bg-white/[0.05]"
+            >
+              <Trees size={14} className="text-emerald-400/80" /> Land cover
+            </button>
+          </div>
 
           {/* Create-project inline form */}
           {isCreating && (
@@ -329,7 +412,8 @@ export default function Dashboard() {
                 <button
                   type="button"
                   onClick={closeCreate}
-                  className="shrink-0 rounded-lg p-1 text-zinc-600 transition-all hover:bg-white/[0.05] hover:text-zinc-300"
+                  aria-label="Close"
+                  className="shrink-0 rounded-lg p-1 text-zinc-500 transition-all hover:bg-white/[0.05] hover:text-zinc-300"
                 >
                   <X size={15} />
                 </button>
@@ -345,7 +429,7 @@ export default function Dashboard() {
                     onChange={(e) => setNewProjectName(e.target.value)}
                     placeholder="e.g. Rotterdam port review"
                     maxLength={120}
-                    className="w-full rounded-lg border border-white/[0.1] bg-[#09090b] px-3 py-2.5 text-[13px] text-white outline-none placeholder:text-zinc-600 focus:border-[#0088ff]/50 focus:ring-2 focus:ring-[#0088ff]/10 transition-all"
+                    className="w-full rounded-lg border border-white/[0.1] bg-[#09090b] px-3 py-2.5 text-[13px] text-white outline-none placeholder:text-zinc-500 focus:border-sky-400/60 focus:ring-2 focus:ring-sky-400/10 transition-all"
                   />
                 </div>
 
@@ -362,7 +446,7 @@ export default function Dashboard() {
                           aria-checked={selected}
                           onClick={() => setImageryKind(id)}
                           className={`flex items-start gap-3 rounded-lg border px-3.5 py-3 text-left transition-all ${selected
-                              ? 'border-[#0088ff]/60 bg-[#0088ff]/[0.08]'
+                              ? 'border-sky-400/60 bg-sky-500/[0.08]'
                               : 'border-white/[0.08] bg-black/10 hover:border-white/[0.18]'
                             }`}
                         >
@@ -373,9 +457,9 @@ export default function Dashboard() {
                           </span>
                           <span
                             aria-hidden="true"
-                            className={`mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded-full border ${selected ? 'border-[#0088ff]' : 'border-zinc-600'}`}
+                            className={`mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded-full border ${selected ? 'border-sky-400' : 'border-zinc-600'}`}
                           >
-                            {selected && <span className="h-2 w-2 rounded-full bg-[#0088ff]" />}
+                            {selected && <span className="h-2 w-2 rounded-full bg-sky-400" />}
                           </span>
                         </button>
                       );
@@ -402,9 +486,9 @@ export default function Dashboard() {
                   <button
                     type="submit"
                     disabled={!newProjectName.trim() || !imageryKind || createProject.isPending}
-                    className="rounded-lg bg-[#0088ff] px-4 py-2.5 text-[12px] font-semibold text-white transition-all hover:bg-[#0077ee] disabled:cursor-not-allowed disabled:opacity-40"
+                    className="rounded-lg bg-sky-500 px-4 py-2.5 text-[12px] font-semibold text-white transition-all hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-40"
                   >
-                    {createProject.isPending ? 'Creating…' : 'Create Project'}
+                    {createProject.isPending ? 'Creating…' : 'Create project'}
                   </button>
                 </div>
               </form>
@@ -417,7 +501,7 @@ export default function Dashboard() {
           ) : (
             <section aria-label="Projects">
               {projectsQuery.isPending && (
-                <ProjectMessage title="Loading projects" detail="Fetching your private workspace…" />
+                <ProjectSkeletons />
               )}
               {projectsQuery.isError && (
                 <ProjectMessage
@@ -430,7 +514,7 @@ export default function Dashboard() {
                 <EmptyProjects hasSearch={Boolean(searchTerm.trim())} onCreate={() => setIsCreating(true)} />
               )}
               {projectsQuery.isSuccess && visibleProjects.length > 0 && (
-                <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+                <div className={PROJECT_GRID}>
                   {visibleProjects.map((project) => (
                     <ProjectCard
                       key={project.id}
@@ -454,7 +538,7 @@ function PlaceholderShell({ icon: Icon, children }) {
   return (
     <div className="flex min-h-[220px] flex-col items-center justify-center gap-4 rounded-xl border border-white/[0.07] bg-[#0f0f12] px-6 text-center">
       <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.03]">
-        <Icon size={18} className="text-zinc-600" />
+        <Icon size={18} className="text-zinc-500" />
       </div>
       {children}
     </div>
@@ -466,7 +550,7 @@ function ProjectMessage({ title, detail, action }) {
     <PlaceholderShell icon={Radar}>
       <div>
         <h2 className="text-[14px] font-semibold text-zinc-200">{title}</h2>
-        <p className="mt-1 max-w-[280px] text-[12px] text-zinc-500">{detail}</p>
+        <p className="mt-1 max-w-sm text-[12px] text-zinc-500">{detail}</p>
       </div>
       {action && (
         <button
@@ -485,7 +569,7 @@ function EmptyProjects({ hasSearch, onCreate }) {
   return (
     <div className="flex min-h-[220px] flex-col items-center justify-center gap-4 rounded-xl border border-dashed border-white/[0.08] bg-[#0f0f12] px-6 text-center">
       <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.03]">
-        <FolderPlus size={18} className="text-zinc-600" />
+        <FolderPlus size={18} className="text-zinc-500" />
       </div>
       <div>
         <h2 className="text-[14px] font-semibold text-zinc-200">
@@ -501,7 +585,7 @@ function EmptyProjects({ hasSearch, onCreate }) {
         <button
           type="button"
           onClick={onCreate}
-          className="rounded-lg border border-[#0088ff]/25 bg-[#0088ff]/10 px-3 py-1.5 text-[12px] font-medium text-[#0088ff] transition-all hover:border-[#0088ff]/35 hover:bg-[#0088ff]/20"
+          className="rounded-lg border border-sky-400/25 bg-sky-400/10 px-3 py-1.5 text-[12px] font-medium text-sky-200 transition-all hover:bg-sky-400/20"
         >
           Create your first project
         </button>
@@ -514,7 +598,7 @@ function ArchivePlaceholder() {
   return (
     <div className="flex min-h-[220px] flex-col items-center justify-center gap-4 rounded-xl border border-dashed border-white/[0.08] bg-[#0f0f12] px-6 text-center">
       <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.03]">
-        <Archive size={18} className="text-zinc-600" />
+        <Archive size={18} className="text-zinc-500" />
       </div>
       <div>
         <h2 className="text-[14px] font-semibold text-zinc-200">Archive coming soon</h2>

@@ -9,8 +9,14 @@ export function isTerminalJobStatus(status) {
   return TERMINAL_STATUSES.has(String(status || '').toLowerCase());
 }
 
-function labelForStatus(status) {
-  return String(status || 'queued').replace(/_/g, ' ');
+// What the card says for each state: a heading, and what it means for the person reading it.
+function copyForStatus(status) {
+  const normalized = String(status || 'queued').toLowerCase();
+  if (['complete', 'completed', 'succeeded', 'ready'].includes(normalized)) return ['Processing complete', 'This scene is ready to search and ask about.'];
+  if (normalized === 'failed') return ['Processing failed', 'The reason is below. You can try again once it is fixed.'];
+  if (normalized === 'cancelled' || normalized === 'canceled') return ['Processing stopped', 'Try again whenever you are ready.'];
+  if (normalized === 'queued') return ['Waiting to start', 'Runs on the server, so you can leave this page and come back.'];
+  return ['Processing', 'Runs on the server, so you can leave this page and come back.'];
 }
 
 function iconForStatus(status) {
@@ -19,15 +25,15 @@ function iconForStatus(status) {
   if (normalized === 'failed') return <CircleAlert size={18} className="text-red-400" />;
   if (normalized === 'cancelled' || normalized === 'canceled') return <XCircle size={18} className="text-zinc-400" />;
   if (normalized === 'queued') return <Clock3 size={18} className="text-amber-300" />;
-  return <LoaderCircle size={18} className="animate-spin text-[#53b1ff]" />;
+  return <LoaderCircle size={18} className="animate-spin text-sky-400" />;
 }
 
 function toneForStatus(status) {
   const normalized = String(status || '').toLowerCase();
-  if (normalized === 'complete' || normalized === 'completed' || normalized === 'succeeded' || normalized === 'ready') return 'border-emerald-900/60 bg-emerald-950/20';
-  if (normalized === 'failed') return 'border-red-900/60 bg-red-950/20';
-  if (normalized === 'cancelled' || normalized === 'canceled') return 'border-zinc-700 bg-zinc-900/50';
-  return 'border-[#0088ff]/30 bg-[#0d1720]';
+  if (normalized === 'complete' || normalized === 'completed' || normalized === 'succeeded' || normalized === 'ready') return 'border-emerald-500/20 bg-emerald-500/[0.05]';
+  if (normalized === 'failed') return 'border-red-500/25 bg-red-500/[0.06]';
+  if (normalized === 'cancelled' || normalized === 'canceled') return 'border-white/[0.08] bg-[#111114]';
+  return 'border-sky-400/25 bg-sky-400/[0.05]';
 }
 
 function jobProgress(job) {
@@ -76,7 +82,9 @@ export default function JobStatusCard({ jobId, initialJob, userId, onTerminal })
 
   if (!jobId) return null;
 
-  const progress = jobProgress(job);
+  const [title, detail] = copyForStatus(status);
+  // A full bar under "Processing complete" says nothing the heading has not.
+  const progress = terminal ? null : jobProgress(job);
   const failureMessage = job?.error_detail || job?.error_message || job?.error || job?.detail;
 
   return (
@@ -86,17 +94,17 @@ export default function JobStatusCard({ jobId, initialJob, userId, onTerminal })
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="text-sm font-semibold capitalize text-white">Processing job: {labelForStatus(status)}</h3>
-              <p className="mt-1 text-xs text-zinc-400">{terminal ? 'This job has reached a terminal state.' : 'The job is durable and will continue after you leave this page.'}</p>
+              <h3 className="text-sm font-semibold text-white">{title}</h3>
+              <p className="mt-1 text-xs text-zinc-400">{detail}</p>
             </div>
-            {!terminal && <span className="rounded-full border border-[#0088ff]/30 bg-[#0088ff]/10 px-2 py-1 text-[11px] font-medium capitalize text-[#80c4ff]">Polling</span>}
+            {!terminal && job?.stage && <span className="inline-block rounded-full border border-sky-400/25 bg-sky-400/10 px-2.5 py-1 text-[11px] font-medium text-sky-200 first-letter:uppercase">{String(job.stage).replace(/_/g, ' ')}</span>}
           </div>
 
           {progress !== null && (
             <div className="mt-3">
               <div className="mb-1 flex justify-between text-[11px] text-zinc-500"><span>Progress</span><span>{Math.round(progress)}%</span></div>
-              <div className="h-1.5 overflow-hidden rounded-full bg-zinc-800">
-                <div className="h-full rounded-full bg-[#0088ff] transition-[width] duration-300" style={{ width: `${progress}%` }} />
+              <div className="h-1.5 overflow-hidden rounded-full bg-white/[0.08]">
+                <div className="h-full rounded-full bg-sky-500 transition-[width] duration-300" style={{ width: `${progress}%` }} />
               </div>
             </div>
           )}
@@ -104,8 +112,8 @@ export default function JobStatusCard({ jobId, initialJob, userId, onTerminal })
           {failureMessage && <p className="mt-3 text-xs leading-5 text-red-300">{failureMessage}</p>}
           {jobQuery.isError && (
             <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-amber-200">
-              <span>Could not refresh the latest job state: {jobQuery.error.message}</span>
-              <button type="button" onClick={() => jobQuery.refetch()} className="inline-flex items-center gap-1 font-medium text-[#80c4ff] hover:text-white"><RefreshCw size={12} /> Retry now</button>
+              <span>Could not refresh the progress: {jobQuery.error.message}</span>
+              <button type="button" onClick={() => jobQuery.refetch()} className="inline-flex items-center gap-1 font-medium text-sky-300 hover:text-white"><RefreshCw size={12} /> Retry now</button>
             </div>
           )}
         </div>
