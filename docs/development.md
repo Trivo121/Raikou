@@ -55,11 +55,11 @@ Map and bundler bugs (MapLibre workers in particular) can appear only in the pro
 
 ## 5. Tests
 
-Backend tests are pytest, in [`backend/tests`](../backend/tests):
+Backend tests are pytest, in [`backend/tests`](../backend/tests). [`requirements-test.txt`](../backend/requirements-test.txt) holds everything they need; torch is not required.
 
 ```bash
 cd backend
-python -m pip install -r requirements.txt pytest
+python -m pip install -r requirements-test.txt
 python -m pytest                       # everything
 python -m pytest tests/test_optical_chat.py -q   # one file
 ```
@@ -69,6 +69,8 @@ python -m pytest tests/test_optical_chat.py -q   # one file
 - Fixtures live in `tests/fixtures` and `tests/data`; keep them small.
 
 There is no frontend test suite yet; `npm run build` is the minimum check.
+
+[CI](../.github/workflows/ci.yml) runs the tests on Python 3.11 and 3.12 and builds the frontend on every push to `main` and every pull request. On Windows without long-path support, some tests in `test_optical_stages_flow.py` fail because their temporary paths exceed 260 characters.
 
 ## Repository map
 

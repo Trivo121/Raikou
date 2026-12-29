@@ -1,0 +1,12 @@
+# What the test suite needs; CI installs this file (.github/workflows/ci.yml).
+# torch and open_clip are left out on purpose: the model code is not exercised here.
+-r requirements-api.txt
+pytest>=8.0.0
+requests>=2.31
+pyproj>=3.6
+shapely>=2.0
+geopandas>=0.14
+pyogrio>=0.7
+scipy>=1.11
+matplotlib>=3.8
+affine>=2.4

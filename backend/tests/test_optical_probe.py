@@ -154,7 +154,8 @@ def test_missing_rasters_become_notes_not_errors():
     )
 
     assert out["score_pct"] is None and out["probabilities"] == []
-    assert out["observations"][0]["stored"] is False and out["observations"][0]["clear"] is None
+    # An unstored date carries no pixel values at all; the API schema reports them as null.
+    assert out["observations"][0]["stored"] is False and out["observations"][0].get("clear") is None
     text = " ".join(out["notes"])
     assert "Reprocess it to add one" in text and "Reprocess it to add them" in text
     assert "for 2026-04-13 is not stored" in text
